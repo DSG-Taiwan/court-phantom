@@ -1,0 +1,11 @@
+{
+  "name": "court-phantom",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev":          "npm run dev --prefix hud",
+    "build":        "npm run build --prefix hud",
+    "preview":      "npm run preview --prefix hud",
+    "test:engine":  "node engine/ts/node_modules/tsx/dist/cli.mjs engine/ts/eligibility.test.ts"
+  }
+}
