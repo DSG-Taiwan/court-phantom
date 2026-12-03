@@ -9,26 +9,87 @@ html, body, #root {
 }
 
 body {
-  background: #0f172a;
+  /* Dark gym lighting: a cool pool of light from above, near-black at the edges. */
+  background:
+    radial-gradient(ellipse 80% 55% at 50% 0%, #20124a 0%, rgba(32, 18, 74, 0) 70%),
+    #060814;
+  background-attachment: fixed;
   color: #e2e8f0;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   overflow-x: hidden;
 }
 
-/* Scrollbar styling for dark theme */
 ::-webkit-scrollbar { width: 6px; }
-::-webkit-scrollbar-track { background: #0f172a; }
+::-webkit-scrollbar-track { background: #0b1020; }
 ::-webkit-scrollbar-thumb { background: #1e293b; border-radius: 3px; }
 
-/* Focus ring for keyboard nav */
 :focus-visible {
-  outline: 2px solid #6366f1;
+  outline: 2px solid #a78bfa;
   outline-offset: 2px;
   border-radius: 4px;
 }
 
-/* Respect reduced motion */
+button { font-family: inherit; min-height: 44px; }
+
+/* ── Layout: one column on phones and portrait tablets, two on landscape tablets ── */
+.cp-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 10px 12px 24px;
+}
+.cp-courtcol { flex: 1 1 auto; min-width: 0; }
+.cp-sidecol { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+
+@media (min-width: 900px) {
+  .cp-layout { flex-direction: row; align-items: flex-start; max-width: 1120px; gap: 18px; }
+  .cp-courtcol { flex: 1 1 56%; }
+  .cp-sidecol { flex: 1 1 40%; max-width: 440px; }
+}
+
+/* ── Court: angled for depth. The browser maps taps through the transform. ── */
+.cp-court-tilt {
+  perspective: 1300px;
+  perspective-origin: 50% 100%;
+  margin: 0 auto;
+  max-width: 560px;
+}
+.cp-court-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: calc(100dvh - 175px);
+  transform: rotateX(9deg);
+  transform-origin: 50% 100%;
+  border-radius: 10px;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(125, 211, 252, 0.12);
+}
+
+/* ── Bench sheet: bottom sheet on narrow screens, docked right on landscape tablets ── */
+.cp-scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5); z-index: 49; }
+.cp-sheet {
+  position: fixed; left: 0; right: 0; bottom: 0;
+  max-height: 70vh;
+  border-radius: 16px 16px 0 0;
+}
+@media (min-width: 900px) {
+  .cp-scrim { display: none; }
+  .cp-sheet {
+    left: auto; right: 0; top: 64px; bottom: 0;
+    width: 400px; max-height: none;
+    border-radius: 0; border-left: 1.5px solid #1e293b; border-top: none;
+  }
+}
+
+/* ── Score pop ── */
+@keyframes cp-pop { 0% { transform: scale(1); } 40% { transform: scale(1.35); } 100% { transform: scale(1); } }
+.cp-pop { display: inline-block; animation: cp-pop 0.6s ease-out both; }
+
+/* Respect reduced motion everywhere in the page chrome. */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

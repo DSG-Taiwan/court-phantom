@@ -10,3 +10,22 @@ createRoot(root).render(
     <App />
   </StrictMode>
 );
+
+// ---------------------------------------------------------------------------
+// Service worker registration — offline app shell caching.
+// Registered after render so it doesn't block first paint.
+// Contract ref: COURT-PHANTOM-BUILD-LANES.md §Kiro offline lane.
+// ---------------------------------------------------------------------------
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker
+      .register("./sw.js", { scope: "./" })
+      .then((reg) => {
+        console.debug("[court-phantom] SW registered", reg.scope);
+      })
+      .catch((err) => {
+        // Non-fatal — app works without SW; IndexedDB state survives independently.
+        console.warn("[court-phantom] SW registration failed:", err);
+      });
+  });
+}

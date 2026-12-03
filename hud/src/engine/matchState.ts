@@ -121,6 +121,18 @@ export class MatchState {
   getFirstEntrySlot(pid: PlayerId): Slot | undefined {
     return this.firstEntrySlot.get(pid);
   }
+
+  /**
+   * Copy validated post-swap state from a scratch instance into this one.
+   * Called by useMatchState after the IDB transaction commits, so Step 3
+   * never re-runs the revision check and cannot race with a concurrent call.
+   */
+  applyFromScratch(scratch: MatchState): void {
+    this.revision = scratch.revision;
+    this.lineup = { ...scratch.lineup } as Record<Slot, PlayerId>;
+    this.substitutionCount = scratch.substitutionCount;
+    this.history = [...scratch.history];
+  }
 }
 
 // ---------------------------------------------------------------------------

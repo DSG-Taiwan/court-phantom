@@ -3,9 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev":          "npm run dev --prefix hud",
-    "build":        "npm run build --prefix hud",
-    "preview":      "npm run preview --prefix hud",
-    "test:engine":  "node engine/ts/node_modules/tsx/dist/cli.mjs engine/ts/eligibility.test.ts"
+    "dev":                "npm run dev --prefix hud",
+    "build":              "npm run build --prefix hud",
+    "preview":            "npm run preview --prefix hud",
+    "test:engine":        "node engine/ts/node_modules/tsx/dist/cli.mjs engine/ts/eligibility.test.ts",
+    "test:double-confirm":"node engine/ts/node_modules/tsx/dist/cli.mjs engine/ts/double-confirm.smoke.ts",
+    "test:hud":           "npm run test --prefix hud",
+    "test:all":           "npm run test:engine && npm run test:double-confirm && npm run test:hud"
   }
 }

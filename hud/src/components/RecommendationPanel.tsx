@@ -26,10 +26,11 @@ export interface RecommendationPanelProps {
   /** Currently selected swap player id, or null */
   selectedPlayerId: string | null;
   onSelect: (playerId: string | null) => void;
-  onConfirm: (playerId: string) => void;
+  onConfirm: (playerId: string) => void | Promise<void>;
   confirmedPlayerId: string | null;
   reducedMotion: boolean;
   currentRevision: string;
+  confirming?: boolean;
 }
 
 const REASON_LABELS: Record<string, string> = {
@@ -55,6 +56,7 @@ export const RecommendationPanel: React.FC<RecommendationPanelProps> = ({
   confirmedPlayerId,
   reducedMotion,
   currentRevision,
+  confirming = false,
 }) => {
   const hold = resultSet.find((r) => r.action === "hold");
   const swapResults = resultSet.filter(
@@ -177,14 +179,19 @@ export const RecommendationPanel: React.FC<RecommendationPanelProps> = ({
             {/* Confirm button */}
             {isSelected && !isConfirmed && (
               <button
-                style={styles.confirmButton}
+                style={{
+                  ...styles.confirmButton,
+                  opacity: confirming ? 0.6 : 1,
+                  cursor: confirming ? "wait" : "pointer",
+                }}
+                disabled={confirming}
                 onClick={(e) => {
                   e.stopPropagation();
-                  onConfirm(pid);
+                  void onConfirm(pid);
                 }}
                 aria-label={`Confirm substitution: ${name} enters slot ${result.swap.slot}`}
               >
-                Confirm substitution
+                {confirming ? "Saving…" : "Confirm substitution"}
               </button>
             )}
 

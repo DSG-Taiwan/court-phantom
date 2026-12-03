@@ -45,6 +45,7 @@ export const ConfirmToast: React.FC<ConfirmToastProps> = ({
         fontSize: 14,
         boxShadow: "0 4px 24px rgba(0,0,0,0.5)",
         zIndex: 100,
+        pointerEvents: "none",
         textAlign: "center",
         animation: reducedMotion ? "none" : "toast-in 0.3s ease",
         minWidth: 220,
