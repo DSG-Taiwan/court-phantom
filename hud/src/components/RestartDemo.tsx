@@ -1,5 +1,5 @@
 /**
- * Court Phantom — Restart Demo: an always-visible button beside the scoreboard, a confirmation,
+ * Court Phantom — Restart Demo: an always-visible, low-emphasis text button in the controls panel, a confirmation,
  * and a retry message if the save fails (the current match is kept).
  */
 import { useEffect, useRef } from "react";
@@ -11,8 +11,9 @@ const btn = {
 export function RestartButton({ onClick, disabled }: { onClick: () => void; disabled: boolean }) {
   return (
     <button data-testid="restart-demo" onClick={onClick} disabled={disabled}
-      style={{ ...btn.base, flex: "0 0 auto", color: "#e2e8f0", background: "#0b1020", border: "1.5px solid #64748b", whiteSpace: "nowrap",
-        opacity: disabled ? 0.6 : 1 }}>
+      style={{ alignSelf: "flex-start", fontSize: 15, fontWeight: 600, minHeight: 44, padding: "6px 4px", cursor: "pointer",
+        color: "#a5b4fc", background: "transparent", border: "none", textDecoration: "underline", textUnderlineOffset: 3,
+        whiteSpace: "nowrap", opacity: disabled ? 0.5 : 1 }}>
       ↺ Restart demo
     </button>
   );
@@ -53,7 +54,7 @@ export function RestartConfirm({ busy, onYes, onCancel }: { busy: boolean; onYes
 export function RestartError({ busy, onRetry, onDismiss }: { busy: boolean; onRetry: () => void; onDismiss: () => void }) {
   return (
     <div data-testid="restart-error" role="alert"
-      style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", width: "min(100%, 720px)", padding: "8px 12px",
+      style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", padding: "8px 12px",
         fontSize: 16, color: "#fecaca", background: "#2a0a0d", border: "1.5px solid #ef4444", borderRadius: 10 }}>
       <span style={{ flex: "1 1 240px" }}>⚠ Couldn't save the restart. Your current match is unchanged.</span>
       <button data-testid="restart-retry" disabled={busy} onClick={onRetry}

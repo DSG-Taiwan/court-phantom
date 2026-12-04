@@ -311,12 +311,14 @@ export default function App() {
 
       <div className="cp-layout">
         <section className="cp-courtcol" aria-label="Court">
+          {/* the scoreboard is centred over the court itself: on wide screens a spacer matches the bench column */}
           <div className="cp-scorerow">
-            <Scoreboard score={score} serving={serving} popSide={rallyDone && plan ? plan.winner : null} reducedMotion={rm}
-              subs={{ home: { used: homeSnap.substitutionCount, cap: homeSnap.substitutionCap }, away: { used: awaySnap.substitutionCount, cap: awaySnap.substitutionCap } }} />
-            <RestartButton onClick={() => { setRestartFailed(false); setRestartAsk(true); }} disabled={restarting || committing || loadStatus !== "ready"} />
+            {wide && <div className="cp-bench-spacer" aria-hidden />}
+            <div className="cp-score-slot">
+              <Scoreboard score={score} serving={serving} popSide={rallyDone && plan ? plan.winner : null} reducedMotion={rm}
+                subs={{ home: { used: homeSnap.substitutionCount, cap: homeSnap.substitutionCap }, away: { used: awaySnap.substitutionCount, cap: awaySnap.substitutionCap } }} />
+            </div>
           </div>
-          {restartFailed && <RestartError busy={restarting} onRetry={doRestart} onDismiss={() => setRestartFailed(false)} />}
           <div className="cp-courtrow">
             {wide && <BenchColumn bench={bench} />}
             <DualCourtSVG
@@ -336,6 +338,9 @@ export default function App() {
               <ConfirmSub entry={confirmHere} committing={committing} onConfirm={confirmEntry} />
             )}
           </ActionBar>
+          {/* secondary action: always here, below the main rally controls, in setup, after a result and with no subs left */}
+          <RestartButton onClick={() => { setRestartFailed(false); setRestartAsk(true); }} disabled={restarting || committing || loadStatus !== "ready"} />
+          {restartFailed && <RestartError busy={restarting} onRetry={doRestart} onDismiss={() => setRestartFailed(false)} />}
           {commitError && <div role="alert" style={{ padding: "8px 10px", fontSize: 15, color: "#fecaca", background: "#2a0a0d", border: "1px solid #ef4444", borderRadius: 10 }}>⚠ {commitError}</div>}
 
           {mode === "simulate" && plan && <RallyCard plan={plan} done={rallyDone} reducedMotion={rm} lineupLabel={lineupLabel} />}

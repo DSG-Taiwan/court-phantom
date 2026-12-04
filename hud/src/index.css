@@ -49,9 +49,12 @@ button { font-family: inherit; font-size: 16px; min-height: 44px; }
   .cp-court-svg { width: auto; height: calc(100dvh - 206px); max-height: none; min-height: 600px; }
 }
 
-/* ── Scoreboard row: the scoreboard and, beside it, Restart demo ── */
-.cp-scorerow { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; }
-.cp-scorerow > [data-testid=scoreboard] { flex: 0 1 580px; min-width: 0; }
+/* ── Scoreboard row: centred over the court. The slot takes no width of its own (basis 0), so the
+      court decides the column width and the scoreboard is never wider than the court. ── */
+.cp-scorerow { display: flex; width: 100%; }
+.cp-score-slot { flex: 1 1 0; min-width: 0; display: flex; justify-content: center; }
+.cp-score-slot > [data-testid=scoreboard] { width: min(100%, 580px); }
+.cp-bench-spacer { flex: 0 0 182px; }   /* = .cp-bench-col width + its margin */
 
 /* ── Benches: a slim column left of the court on wide screens, a compact section below the controls on narrow ones ── */
 .cp-courtrow { display: flex; justify-content: center; width: 100%; }

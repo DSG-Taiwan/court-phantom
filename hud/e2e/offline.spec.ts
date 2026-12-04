@@ -665,6 +665,32 @@ async function expectFreshDemo(page: Page) {
   await expect(page.getByTestId("bench-slot-away-1")).toHaveAttribute("data-state", "ready");     // no Mob swap
   await expect(page.getByTestId("bench-slot-home-0")).toHaveAttribute("data-player", "p_A");
 }
+/**
+ * The scoreboard is centred over the court drawing (not over the court plus the bench column), and
+ * Restart demo is a visible text button in the controls panel, below the main rally controls.
+ */
+async function expectLayout(page: Page, when: string) {
+  const g = await page.evaluate(() => {
+    const box = (sel: string) => document.querySelector(sel)!.getBoundingClientRect();
+    const sb = box("[data-testid=scoreboard]"), o = box("[data-testid=court-outline]");
+    const b = document.querySelector("[data-testid=restart-demo]") as HTMLButtonElement;
+    const r = b.getBoundingClientRect(), action = box("[data-testid=action-bar]");
+    const cs = getComputedStyle(b);
+    return {
+      offCentre: (sb.left + sb.right) / 2 - (o.left + o.right) / 2,
+      inControls: !!b.closest("[aria-label=Controls]"), inScoreRow: !!b.closest(".cp-scorerow"),
+      belowAction: r.top >= action.bottom, onScreen: r.width > 0 && r.height > 0 && cs.visibility === "visible" && !b.disabled,
+      textButton: cs.backgroundColor === "rgba(0, 0, 0, 0)" && cs.borderTopStyle === "none", font: parseFloat(cs.fontSize), h: r.height,
+    };
+  });
+  expect(Math.abs(g.offCentre), `${when}: scoreboard centred over the court`).toBeLessThan(1.5);
+  expect(g.inControls && !g.inScoreRow, `${when}: Restart in the controls panel`).toBe(true);
+  expect(g.belowAction, `${when}: Restart below the main rally controls`).toBe(true);
+  expect(g.onScreen, `${when}: Restart visible and enabled`).toBe(true);
+  expect(g.textButton, `${when}: low-emphasis text button`).toBe(true);
+  expect(g.font).toBeGreaterThanOrEqual(14);
+  expect(g.h, "touch target").toBeGreaterThanOrEqual(44);
+}
 async function restart(page: Page) {
   await page.getByTestId("restart-demo").click();
   await expect(page.getByTestId("restart-ask-text")).toHaveText("Restart this demo? Your current lineup and rally will be reset.");
@@ -680,22 +706,15 @@ for (const vp of VIEWPORTS) for (const offline of vp.touch ? [false, true] : [fa
     expect(original.count).toBe(14);
     if (offline) { await page.waitForTimeout(400); await ctx.setOffline(true); }
 
-    // always visible, beside the scoreboard
-    const geo = await page.evaluate(() => {
-      const b = document.querySelector("[data-testid=restart-demo]")!.getBoundingClientRect();
-      const s = document.querySelector("[data-testid=scoreboard]")!.getBoundingClientRect();
-      return { left: b.left, right: b.right, top: b.top, bottom: b.bottom, sRight: s.right, sTop: s.top, sBottom: s.bottom, vw: innerWidth };
-    });
-    expect(geo.left, "right of the scoreboard").toBeGreaterThanOrEqual(geo.sRight);
-    expect(geo.top).toBeGreaterThanOrEqual(geo.sTop - 1);
-    expect(geo.bottom).toBeLessThanOrEqual(geo.sBottom + 1);
-    expect(geo.right).toBeLessThanOrEqual(geo.vw);
+    // setup: the scoreboard is centred over the court, Restart is in the controls panel
+    await expectLayout(page, "setup");
 
-    // a used-up match: Passer A confirmed, then a rally with the Mob's own sub
+    // a used-up match: Passer A confirmed (no subs left), then a rally with the Mob's own sub
     await confirmPasserA(page);
+    await expectLayout(page, "after the sub, no subs left");
     await page.getByTestId("run-rally").click();
     await waitDone(page);
-    await expect(page.getByTestId("restart-demo")).toBeVisible();
+    await expectLayout(page, "after a result");
     await shot(page, vp, `30-before-restart${offline ? "-offline" : ""}`);
 
     // Cancel changes nothing
@@ -706,6 +725,7 @@ for (const vp of VIEWPORTS) for (const offline of vp.touch ? [false, true] : [fa
 
     await restart(page);
     await expectFreshDemo(page);
+    await expectLayout(page, "after restart");
     expect(await readIDB(page), "original scenario saved").toEqual(original);
     await shot(page, vp, `31-after-restart${offline ? "-offline" : ""}`);
 
