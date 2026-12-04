@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#140a24">
+<title>Side-Out Challenge</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header id="board">
+    <div class="team home" id="tYou">
+      <span class="crest" data-team="you"></span>
+      <div class="tinfo"><span class="tname">GRAVEYARD<br>SHIFT</span><span class="pips" id="pipsYou"></span></div>
+      <div class="tscore"><b id="sYou">0</b><i class="srv" aria-label="serving"></i></div>
+    </div>
+    <div class="mid"><span id="lenLbl">FIRST TO 7</span><span id="modeLbl"></span><span id="seedLbl">seed 1031</span></div>
+    <div class="team away" id="tOpp">
+      <div class="tscore"><b id="sOpp">0</b><i class="srv" aria-label="serving"></i></div>
+      <div class="tinfo"><span class="tname">MIDNIGHT<br>MOB</span><span class="pips" id="pipsOpp"></span></div>
+      <span class="crest" data-team="opp"></span>
+    </div>
+  </header>
+  <div id="stage">
+    <canvas id="cv" width="360" height="460"></canvas>
+    <div id="banner"><b id="call"></b><span id="say"></span></div>
+    <div id="grade"></div>
+    <div id="stamp" aria-live="polite"></div>
+    <div id="tapnow" aria-hidden="true"></div>
+  </div>
+  <div id="controls">
+    <div id="prompt" role="status"></div>
+    <button id="subBtn" type="button">SUBS<small id="subCount">2 left</small></button>
+    <button id="go" type="button">RECEIVE</button>
+    <div id="lanes" aria-label="Aim your spike">
+      <button class="lane" data-lane="0" type="button">LEFT<small></small></button>
+      <button class="lane" data-lane="1" type="button">MIDDLE<small></small></button>
+      <button class="lane" data-lane="2" type="button">RIGHT<small></small></button>
+    </div>
+  </div>
+  <div id="sheet" aria-label="Substitutions"></div>
+  <div id="overlay" class="show">
+    <div class="card">
+      <h1>SIDE-OUT<br>CHALLENGE</h1>
+      <div class="vs"><span class="crest" data-team="you"></span><b class="home">Graveyard Shift</b><em>vs</em><b class="away">Midnight Mob</b><span class="crest" data-team="opp"></span></div>
+      <p>Haunted 3v3 volleyball. Each side has a receiver, a setter and a hitter. They serve, you <b>receive</b>, pass, set and <b>aim the spike</b>. Tap when the target turns gold or green.</p>
+      <div id="timing" role="group" aria-label="Timing">
+        <span>TIMING</span>
+        <button type="button" data-mode="assist" aria-pressed="false">ASSIST<small>slower cue · wider window</small></button>
+        <button type="button" data-mode="standard" aria-pressed="false">STANDARD<small>full speed</small></button>
+      </div>
+      <label class="seed">Seed <input id="seedIn" type="number" value="1031" inputmode="numeric"></label>
+      <button id="start" type="button">PLAY · FIRST TO 7</button>
+      <button id="quick" class="alt" type="button">QUICK PLAY · FIRST TO 3</button>
+    </div>
+  </div>
+</div>
+<script src="game.js"></script>
+<script src="ui.js"></script>
+</body>
+</html>
