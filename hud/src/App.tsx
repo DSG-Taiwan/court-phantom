@@ -103,7 +103,9 @@ export default function App() {
         const r = panel.results.find((x) => x.action === "swap" && x.player_id === pid) as Extract<BenchPanel["results"][number], { action: "swap" }>;
         return { slot: c.proposed_slot as Slot, outgoing: panel.outgoing, r };
       });
+      const onCourt = Object.values(side === "home" ? homeSnap.lineup : awaySnap.lineup).includes(pid);
       const pick = res.find((x) => x.r.eligible) ?? res.find((x) => x.r.reason === "barred") ?? res[0]!;
+      if (onCourt) pick.r = { ...pick.r, eligible: false, reason: "barred" };
       const outName = NAMES[side][pick.outgoing] ?? pick.outgoing;
       const blockedNotes = res.filter((x) => x !== pick && !x.r.eligible && x.r.reason !== "barred")
         .map((x) => `Can't replace ${NAMES[side][x.outgoing] ?? x.outgoing} in slot ${x.slot}: ${REASON_PLAIN[x.r.reason]?.toLowerCase().replace(/\.$/, "") ?? x.r.reason}.`);
@@ -123,8 +125,18 @@ export default function App() {
   const bestFit = legalHome.slice().sort((a, b) => b.card!.after - a.card!.after)[0] ?? null;
   const pickEntry = homePick ? homeEntries.find((e) => e.pid === homePick.pid) ?? null : null;
 
-  const benchGhosts = (entries: BenchEntry[], previewed: string | null): BenchGhost[] =>
-    entries.filter((e) => e.reason !== "barred").map((e) => ({ id: e.pid, name: e.name, role: e.title, blocked: !e.eligible, previewed: previewed === e.pid }));
+  /** One fixed slot per bench player, in roster order, so the row never reflows. */
+  const benchGhosts = (side: Side, entries: BenchEntry[], previewed: string | null): BenchGhost[] => {
+    const snap = side === "home" ? homeSnap : awaySnap;
+    return entries.map((e) => {
+      if (Object.values(snap.lineup).includes(e.pid)) {
+        const entry = [...snap.history].reverse().find((h) => h.player_in === e.pid);
+        const outId = entry?.player_out ?? "";
+        return { id: outId, name: NAMES[side][outId] ?? outId, role: "subbed out", out: true };
+      }
+      return { id: e.pid, name: e.name, role: e.title, blocked: !e.eligible, previewed: previewed === e.pid };
+    });
+  };
 
   // ── Handlers ──────────────────────────────────────────────────────────────
   const chooseZone = useCallback((z: ZoneKey) => {
@@ -174,10 +186,10 @@ export default function App() {
   const compare = useMemo((): CompareRow[] => {
     if (!zone || !rallyDone) return [];
     const opts: { label: string; lineup: Lineup; pid: string | null }[] = [];
-    if (homeCommit) opts.push({ label: `With ${HOME_PLAYER_NAMES[homeCommit.player_in]} (sub made)`, lineup: homeLive, pid: null });
+    if (homeCommit) opts.push({ label: `Home with ${HOME_PLAYER_NAMES[homeCommit.player_in]} (sub made)`, lineup: homeLive, pid: null });
     else {
-      opts.push({ label: "Hold", lineup: homeLive, pid: null });
-      for (const e of legalHome) opts.push({ label: `With ${e.name}`, lineup: applySwap(homeLive, e.slot, e.pid), pid: e.pid });
+      opts.push({ label: "Home holds", lineup: homeLive, pid: null });
+      for (const e of legalHome) opts.push({ label: `Home with ${e.name}`, lineup: applySwap(homeLive, e.slot, e.pid), pid: e.pid });
     }
     return opts.map((o) => {
       const p = planRally(serving, zone, o.lineup, mobFor(zone, o.lineup).lineup);
@@ -197,11 +209,11 @@ export default function App() {
   const usedSub = (ranWith?.pid ?? null) !== null;
   if (mode === "plan" && zone) {
     if (previewOn) {
-      instruction = `Preview · no sub used. Run the same serve with ${pickEntry?.name} to compare with Hold.`;
+      instruction = `Preview · no sub used. Run the same serve with ${pickEntry?.name} to compare with Home holding.`;
       primary = { label: "Run preview rally", onClick: startRun, testId: "run-preview", aria: "Run preview rally" };
       secondary = [{ label: "Clear preview", onClick: clearPreview, testId: "clear-preview" }];
     } else {
-      instruction = homeCommit ? `Substitution made: ${HOME_PLAYER_NAMES[homeCommit.player_in]} is in. Run the rally with your new lineup.` : "Run the rally, or preview a sub first.";
+      instruction = homeCommit ? `Substitution made: ${HOME_PLAYER_NAMES[homeCommit.player_in]} is in for Home. Run the rally with the new lineup.` : "Run the rally, or preview a sub first.";
       primary = { label: "Run rally", onClick: startRun, testId: "run-rally", aria: "Run rally" };
       if (!homeCommit) secondary = [{ label: "Preview a sub", onClick: () => setSheet({ side: "home" }), testId: "preview-a-sub" }];
     }
@@ -233,8 +245,8 @@ export default function App() {
   const previews: { home?: Preview; away?: Preview } = {};
   if (previewOn) previews.home = { slot: homePick!.slot, pid: homePick!.pid, name: HOME_PLAYER_NAMES[homePick!.pid]!, note: "Preview · no sub used" };
   if (mobActive && !mobCommitted) previews.away = { slot: mobPlanRaw!.slot, pid: mobPlanRaw!.pid, name: mobPlanRaw!.name, note: "Mob's planned sub" };
-  const lineupLabel = homeCommit ? `With ${HOME_PLAYER_NAMES[homeCommit.player_in]} · substitution made`
-    : ranWith?.pid ? `With ${HOME_PLAYER_NAMES[ranWith.pid]} · preview, no sub used` : "Hold";
+  const lineupLabel = homeCommit ? `Home with ${HOME_PLAYER_NAMES[homeCommit.player_in]} · substitution made`
+    : ranWith?.pid ? `Home with ${HOME_PLAYER_NAMES[ranWith.pid]} · preview, no sub used` : "Home holds";
 
   return (
     <div style={{ minHeight: "100dvh", display: "flex", flexDirection: "column" }}>
@@ -249,7 +261,7 @@ export default function App() {
               padding: "6px 12px", fontSize: 15, fontWeight: 800, cursor: "pointer", borderRadius: 9,
               color: serving === s ? "#fef9c3" : "#cbd5e1", background: serving === s ? "#3a2f05" : "#0b1020",
               border: `1.5px solid ${serving === s ? "#facc15" : "#334155"}`,
-            }}>{s === "away" ? "Midnight Mob serves" : "We serve"}</button>
+            }}>{s === "away" ? "Midnight Mob serves" : "Home serves"}</button>
           ))}
         </div>
       </header>
@@ -261,7 +273,7 @@ export default function App() {
           <DualCourtSVG
             homeSnap={homeSnap} awaySnap={awaySnap} names={NAMES} serving={serving} aim={aim} previews={previews}
             committed={{ home: homeCommit ? (homeCommit.slot as Slot) : undefined, away: mobCommitted && mobPlanRaw ? mobPlanRaw.slot : undefined }}
-            bench={{ home: benchGhosts(homeEntries, homePick?.pid ?? null), away: benchGhosts(awayEntries, null) }}
+            bench={{ home: benchGhosts("home", homeEntries, homePick?.pid ?? null), away: benchGhosts("away", awayEntries, mobActive && !mobCommitted ? mobPlanRaw!.pid : null) }}
             reducedMotion={rm} rally={mode === "simulate" && plan ? { runId, active: true, plan } : null}
             onRallyDone={onRallyDone} onPlayerTap={handleTap} />
         </section>
@@ -295,7 +307,7 @@ export default function App() {
         <>
           <div className="cp-scrim" onClick={() => setSheet(null)} />
           <TeamBenchSheet
-            side={sheet.side} teamName={sheet.side === "home" ? "Your" : "Midnight Mob"}
+            side={sheet.side} teamName={sheet.side === "home" ? "Home" : "Midnight Mob"}
             entries={sheet.side === "home" ? homeEntries : awayEntries}
             focusPid={sheet.side === "home" ? bestFit?.pid ?? null : null}
             previewPid={sheet.side === "home" && previewOn ? homePick!.pid : null}

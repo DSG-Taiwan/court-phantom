@@ -56,7 +56,8 @@ export const GhostFigure: React.FC<GhostFigureProps> = ({
   const glow: string | undefined = undefined;
 
   return (
-    <g transform={`translate(${(x + shake).toFixed(2)} ${(y + lift).toFixed(2)}) scale(${scale})`} pointerEvents="none">
+    <g data-testid="ghost" data-team={team} data-tone={tone}
+      transform={`translate(${(x + shake).toFixed(2)} ${(y + lift).toFixed(2)}) scale(${scale})`} pointerEvents="none">
       <g className={bob ? "ghost-bob" : undefined} style={bob ? { animationDelay: `${delay}s` } : undefined}>
         {/* arms sit behind the body */}
         <path d={arms[0]} stroke={fill} strokeWidth={4.5} strokeLinecap="round" fill="none" opacity={opacity} />

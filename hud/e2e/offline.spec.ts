@@ -95,14 +95,14 @@ async function readability(page: Page) {
       scoreboardBorder: `${sbs.borderTopWidth} ${sbs.borderTopStyle}`,
       gap: svg.getBoundingClientRect().top - sb.getBoundingClientRect().bottom,
       interiorLines: [...svg.querySelectorAll("line")].filter((l) => +l.getAttribute("y1")! !== +l.getAttribute("y2")! && l.closest("[data-testid^=fx]") === null).length,
-      // no text box (finish label) may overlap a player name
+      // no words on the court during a rally, and the impact effect clears every ghost, name and note
+      courtWords: [...svg.querySelectorAll("[data-testid^=fx] text")].length,
       labelOverNames: (() => {
-        const lab = svg.querySelector("[data-testid^=fx] rect")?.getBoundingClientRect();
-        if (!lab) return 0;
-        return [...svg.querySelectorAll("[data-testid=player-name]")].filter((n) => {
-          const r = n.getBoundingClientRect();
-          return r.left < lab.right && r.right > lab.left && r.top < lab.bottom && r.bottom > lab.top;
-        }).length;
+        const fx = svg.querySelector("[data-testid^=fx]")?.getBoundingClientRect();
+        if (!fx) return 0;
+        const hits = (r: DOMRect) => r.left < fx.right && r.right > fx.left && r.top < fx.bottom && r.bottom > fx.top;
+        return [...svg.querySelectorAll("[data-testid=player-name], [data-testid=player-note], [data-testid=ghost]")]
+          .filter((n) => hits(n.getBoundingClientRect())).length;
       })(),
       // a nameplate would be a filled box at least as wide as a name; the ghost's own 30-wide headband is not one
       nameplates: [...svg.querySelectorAll("[role=button] rect")].filter((r) => (r.getAttribute("fill") ?? "") !== "transparent" && +(r.getAttribute("width") ?? 0) >= 40).length,
@@ -148,15 +148,15 @@ for (const vp of VIEWPORTS) {
 // ═══ B. The first-time tester flow (also recorded as the video) ═══
 for (const vp of VIEWPORTS) {
   test(`[${vp.name}] first-time tester: pick a zone, run, replay with a legal sub, see what confirming costs`, async () => {
-    const { browser, page, ctx } = await open(vp, { video: true });
-    const pause = () => page.waitForTimeout(700);   // so the video is followable
+    const { browser, page, ctx } = await open(vp);
+    const pause = () => Promise.resolve();
 
     // 1. one instruction, beside the action
     await expect(instruction(page)).toHaveText("Choose where the serve will land.");
     await expect(page.getByTestId("run-rally")).toHaveCount(0);
     const zones = page.locator("[data-zone]");
     await expect(zones).toHaveCount(6);
-    for (let n = 1; n <= 6; n++) await expect(zoneBtn(page, n)).toHaveAttribute("aria-label", new RegExp(`^Zone ${n}, .+ receives\\. Our chance \\d+%, estimated\\.$`));
+    for (let n = 1; n <= 6; n++) await expect(zoneBtn(page, n)).toHaveAttribute("aria-label", new RegExp(`^Zone ${n}, .+ receives\\. Home chance \\d+%, estimated\\.$`));
     await expect(page.locator("[data-zone][aria-pressed=true]")).toHaveCount(0);
     await shot(page, vp, "02-start-choose-zone");
     await pause();
@@ -183,11 +183,12 @@ for (const vp of VIEWPORTS) {
     await expect(instruction(page)).toHaveText("Watch the serve.");
     await waitDone(page);
     const hold = await result(page);
-    expect((await readability(page)).labelOverNames, "finish label covers a name").toBe(0);
+    expect((await readability(page)).labelOverNames, "impact covers a ghost or name").toBe(0);
     expect(hold.verdict).toBe("away");
     expect(hold.point).toContain("Point to Midnight Mob");
+    await expect(page.getByTestId("rally-label")).toBeVisible();
     expect(`${hold.home}-${hold.away}`).toBe("12-12");
-    await expect(page.getByTestId("rally-card")).toContainText("Hold");
+    await expect(page.getByTestId("rally-card")).toContainText("Home holds");
     await expect(instruction(page)).toHaveText("Same serve, same dice: see what a sub would change.");
     await expect(page.getByTestId("replay-with-sub")).toHaveText("Replay with a sub");
     await shot(page, vp, "04-first-result-hold");
@@ -221,18 +222,19 @@ for (const vp of VIEWPORTS) {
     await tap(page, vp, a.getByTestId("run-preview"));
     await waitDone(page);
     const withA = await result(page);
-    expect((await readability(page)).labelOverNames, "finish label covers a name").toBe(0);
+    expect((await readability(page)).labelOverNames, "impact covers a ghost or name").toBe(0);
     expect(withA.verdict).toBe("home");
-    expect(withA.point).toContain("Point to your team");
+    expect(withA.point).toContain("Point to Home");
+    await expect(page.getByTestId("rally-label")).toHaveText("STOPPED");
     expect(`${withA.home}-${withA.away}`).toBe("13-11");
     expect(await page.getByTestId("court").getAttribute("data-seed")).toBe("cp2:away:slot4:6");   // same serve, same dice
     expect(withA.seed).toContain("cp2:away:slot4:6");
     expect(hold.seed).toContain("cp2:away:slot4:6");
-    await expect(page.getByTestId("rally-card")).toContainText("With Passer A · preview, no sub used");
+    await expect(page.getByTestId("rally-card")).toContainText("Home with Passer A · preview, no sub used");
     const cmp = page.getByTestId("compare");
     await expect(cmp).toContainText("Same serve, same dice");
-    await expect(cmp.locator("[data-won=false]", { hasText: "Hold" })).toHaveCount(1);
-    await expect(cmp.locator("[data-active=true][data-won=true]", { hasText: "With Passer A" })).toHaveCount(1);
+    await expect(cmp.locator("[data-won=false]", { hasText: "Home holds" })).toHaveCount(1);
+    await expect(cmp.locator("[data-active=true][data-won=true]", { hasText: "Home with Passer A" })).toHaveCount(1);
     await expect(instruction(page)).toHaveText("Compare the two results below. Confirming makes the sub real.");
     await expect(bar.getByTestId("confirm-cost")).toHaveText("Uses your last sub.");
     expect(await readIDB(page)).toEqual(before);
@@ -256,13 +258,11 @@ for (const vp of VIEWPORTS) {
     expect(after.history[14]).toMatchObject({ seq: 15, slot: 4, player_out: "p_OUT", player_in: "p_A" });
     await expect(cell(page, "Passer A, slot 4")).toHaveAttribute("data-mark", "committed");   // green ring
     await expect(cell(page, "Passer A, slot 4")).toContainText("✓ Passer A");                 // and the check
-    await expect(instruction(page)).toContainText("Substitution made: Passer A is in.");
+    await expect(instruction(page)).toContainText("Substitution made: Passer A is in for Home.");
     await shot(page, vp, "09-substitution-made");
     await pause();
     await browser.close();
-    const vid = await page.video()?.path();
-    if (vid) fs.copyFileSync(vid, `screenshots/video/${vp.name}-tester-flow.webm`);
-    void ctx;
+    void ctx; void fs;
   });
 }
 
@@ -271,12 +271,12 @@ for (const vp of TABLETS) {
   test(`[${vp.name}] six zones change the receiver and odds; server behind the end line for both teams`, async () => {
     const { browser, page } = await open(vp);
     for (const serving of ["away", "home"] as const) {
-      if (serving === "home") await page.getByRole("button", { name: "We serve" }).click();
+      if (serving === "home") await page.getByRole("button", { name: "Home serves" }).click();
       const receiving = serving === "away" ? "home" : "away";
-      await expect(page.getByTestId("zone-grid")).toContainText(receiving === "home" ? "your side" : "Midnight Mob's side");
+      await expect(page.getByTestId("zone-grid")).toContainText(receiving === "home" ? "Home's side" : "Midnight Mob's side");
       const labels = await page.locator("[data-zone]").evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-label")!));
       const receivers = labels.map((l) => l.match(/\. (.+) receives/)![1]);
-      const chances = labels.map((l) => l.match(/Our chance (\d+)%/)![1]);
+      const chances = labels.map((l) => l.match(/Home chance (\d+)%/)![1]);
       expect(new Set(receivers).size).toBe(6);
       expect(new Set(chances).size).toBeGreaterThanOrEqual(4);
       for (const n of [1, 5]) {
@@ -315,7 +315,7 @@ test("[tablet-landscape] Mob spends its own sub while we hold; replay charges no
   const before = await readIDB(page);
   await zoneBtn(page, 5).click();
   await expect(page.getByTestId("mob-move")).toHaveAttribute("data-planned", "o_DEF");
-  await expect(page.getByTestId("mob-move")).toContainText("Will bring on Vega for Müller (slot 6), whatever you do.");
+  await expect(page.getByTestId("mob-move")).toContainText("Will bring on Vega for Müller (slot 6), whatever Home does.");
   await expect(cell(page, "Vega, slot 6")).toContainText("Mob's planned sub");
   await expect(page.getByTestId("team-away")).toContainText("4 subs left");
   await page.getByTestId("run-rally").click();
@@ -398,20 +398,124 @@ for (const vp of TABLETS) {
 
 // ═══ G. Every serve and zone: the finish label never covers a player name ═══
 for (const vp of VIEWPORTS) {
-  test(`[${vp.name}] all 12 serve/zone results: finish label never covers a name, names stay >= 14px`, async () => {
+  test(`[${vp.name}] all 12 serve/zone results: result word stays in the panel, impact clears ghosts and names`, async () => {
     const { browser, page } = await open(vp, { reducedMotion: "reduce" });
     for (const serving of ["away", "home"] as const) {
-      if (serving === "home") await page.getByRole("button", { name: "We serve" }).click();
+      if (serving === "home") await page.getByRole("button", { name: "Home serves" }).click();
       for (let n = 1; n <= 6; n++) {
         await zoneBtn(page, n).click();
         await page.getByTestId("run-rally").click();
         await waitDone(page);
         const r = await readability(page);
-        expect(r.labelOverNames, `${serving} serves zone ${n}`).toBe(0);
+        expect(r.labelOverNames, `${serving} serves zone ${n}: impact touches a ghost or name`).toBe(0);
+        expect(r.courtWords, `${serving} serves zone ${n}: words on court`).toBe(0);
+        await expect(page.getByTestId("rally-label")).toBeVisible();
         expect(r.minName, `${serving} serves zone ${n}`).toBeGreaterThanOrEqual(14);
         await page.getByTestId("another-zone").click();
       }
     }
+    await browser.close();
+  });
+}
+// ═══ H. Capture acceptance: setup / STOPPED / post-sub, bench never jumps, ghosts clear the end lines ═══
+async function benchBoxes(page: Page, side: "home" | "away") {
+  return page.evaluate((s) => [0, 1].map((i) => {
+    const g = document.querySelector(`[data-testid=bench-slot-${s}-${i}]`)!;
+    const r = g.getBoundingClientRect();
+    return { x: Math.round(r.left), y: Math.round(r.top), player: g.getAttribute("data-player"), state: g.getAttribute("data-state") };
+  }), side);
+}
+/** Samples every ghost's box across one full idle bounce (3.2 s) and returns the worst overlap with the end lines. */
+async function endLineCheck(page: Page, ms: number) {
+  return page.evaluate(async (dur) => {
+    const outline = document.querySelector("[data-testid=court-outline]")!.getBoundingClientRect();
+    const res = { onCourtOut: 0, onCourtWorstTop: Infinity, onCourtWorstBottom: -Infinity, serverIn: 0, samples: 0 };
+    const t0 = performance.now();
+    while (performance.now() - t0 < dur) {
+      for (const g of document.querySelectorAll("svg [role=button] [data-testid=ghost]")) {
+        const r = g.getBoundingClientRect();
+        const isServer = !!g.closest("[data-testid^=server-]");
+        if (isServer) { if (r.bottom > outline.top + 0.5 && r.top < outline.bottom - 0.5) res.serverIn++; continue; }
+        res.onCourtWorstTop = Math.min(res.onCourtWorstTop, r.top - outline.top);
+        res.onCourtWorstBottom = Math.max(res.onCourtWorstBottom, r.bottom - outline.bottom);
+        if (r.top < outline.top || r.bottom > outline.bottom) res.onCourtOut++;
+      }
+      res.samples++;
+      await new Promise((r) => setTimeout(r, 80));
+    }
+    return res;
+  }, ms);
+}
+
+for (const vp of VIEWPORTS) {
+  test(`[${vp.name}] capture states: initial setup, STOPPED, post-sub; bench steady; ghosts inside the end lines`, async () => {
+    const { browser, page } = await open(vp);
+    await zoneBtn(page, 4).click();
+    // the net, the perimeter and the attack lines are drawn; no interior grid or nameplates (checked in A)
+    await expect(page.locator("[data-testid=net] rect[fill='url(#net-mesh)']")).toHaveCount(1);
+    await expect(page.locator("[data-testid=attack-line]")).toHaveCount(2);
+
+    // ghosts clear the end lines through a full idle bounce; the server stands outside the court
+    const idle = await endLineCheck(page, 3400);
+    expect(idle.samples).toBeGreaterThan(20);
+    expect(idle.onCourtOut, `on-court ghost crossed an end line (worst top ${idle.onCourtWorstTop.toFixed(1)}px, bottom ${idle.onCourtWorstBottom.toFixed(1)}px)`).toBe(0);
+    expect(idle.serverIn, "serving ghost inside the court").toBe(0);
+    await expect(page.getByTestId("server-away")).toHaveAttribute("data-behind-end-line", "true");
+
+    // Mob bench: left sideline, above the far end line, clear of the server and the scoreboard
+    const geo = await page.evaluate(() => {
+      const b = document.querySelector("[data-testid=bench-away]")!.getBoundingClientRect();
+      const s = document.querySelector("[data-testid=server-away] [data-testid=ghost]")!.getBoundingClientRect();
+      const o = document.querySelector("[data-testid=court-outline]")!.getBoundingClientRect();
+      const sb = document.querySelector("[data-testid=scoreboard]")!.getBoundingClientRect();
+      return { benchLeft: b.left - o.left, benchBottom: b.bottom, serverTop: s.top, courtTop: o.top, scoreboardBottom: sb.bottom, benchTop: b.top };
+    });
+    expect(Math.abs(geo.benchLeft), "bench aligned with the left sideline").toBeLessThan(6);
+    expect(geo.benchBottom, "bench above the server").toBeLessThan(geo.serverTop);
+    expect(geo.benchBottom, "bench above the far end line").toBeLessThan(geo.courtTop);
+    expect(geo.benchTop, "bench below the scoreboard").toBeGreaterThan(geo.scoreboardBottom);
+    const before = await benchBoxes(page, "away");
+    const homeBefore = await benchBoxes(page, "home");
+    await shot(page, vp, "20-initial-serve-setup");
+
+    // Hold, then replay with Passer A: STOPPED in the result panel, nothing written on the court
+    await page.getByTestId("run-rally").click();
+    await waitDone(page);
+    const afterMobSub = await benchBoxes(page, "away");
+    expect(afterMobSub.map((b) => [b.x, b.y])).toEqual(before.map((b) => [b.x, b.y]));    // no jump
+    expect(afterMobSub[1]).toMatchObject({ player: "o_S6", state: "out" });                 // Müller takes Vega's slot
+    await page.getByTestId("replay-with-sub").click();
+    await sheet(page).getByTestId("subcard-p_A").getByTestId("preview-sub").click();
+    await sheet(page).getByTestId("subcard-p_A").getByTestId("run-preview").click();
+    await waitDone(page);
+    await expect(page.getByTestId("rally-label")).toHaveText("STOPPED");
+    await expect(page.locator("svg text", { hasText: "STOPPED" })).toHaveCount(0);
+    const r = await readability(page);
+    expect(r.labelOverNames, "impact effect touches a ghost or name").toBe(0);
+    expect(r.courtWords).toBe(0);
+    await shot(page, vp, "21-stopped-result");
+
+    // confirm the last sub: post-sub lineup, both benches keep their footprint
+    await page.getByTestId("action-bar").getByTestId("confirm-sub").click();
+    await page.getByTestId("confirm-yes").click();
+    await expect(cell(page, "Passer A, slot 4")).toHaveAttribute("data-mark", "committed");
+    const homeAfter = await benchBoxes(page, "home");
+    expect(homeAfter.map((b) => [b.x, b.y])).toEqual(homeBefore.map((b) => [b.x, b.y]));
+    expect(homeAfter[0]).toMatchObject({ player: "p_OUT", state: "out" });                  // Casey OUT takes A's slot
+    expect((await benchBoxes(page, "away")).map((b) => [b.x, b.y])).toEqual(before.map((b) => [b.x, b.y]));
+    const post = await endLineCheck(page, 3400);
+    expect(post.onCourtOut).toBe(0);
+    await page.waitForTimeout(3700);   // let the confirmation toast clear before the capture
+    await shot(page, vp, "22-post-sub-lineup");
+
+    // and with Home serving: server and toss behind the near end line, Home bench below it
+    await page.getByRole("button", { name: "Home serves" }).click();
+    await zoneBtn(page, 4).click();
+    const homeServe = await endLineCheck(page, 1200);
+    expect(homeServe.onCourtOut).toBe(0);
+    expect(homeServe.serverIn).toBe(0);
+    await expect(page.getByTestId("server-home")).toHaveAttribute("data-behind-end-line", "true");
+    await shot(page, vp, "23-home-serve-setup");
     await browser.close();
   });
 }

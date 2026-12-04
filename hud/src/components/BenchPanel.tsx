@@ -127,9 +127,9 @@ export function TeamBenchSheet(p: TeamBenchSheetProps) {
                 <div style={S.label}>Next rally</div>
                 <div data-testid="subcard-next" style={{ fontSize: 15, fontWeight: 700, color: c.helps ? "#bbf7d0" : "#e2e8f0" }}>{c.nextRally}</div>
                 <div style={{ fontSize: 14, color: "#cbd5e1", marginTop: 2 }}>
-                  {mine ? "Your" : "Their"} chance to win it: {pct(c.before)} → <b style={{ color: c.after >= c.before ? "#86efac" : "#fca5a5" }}>{pct(c.after)}</b> (estimate)
+                  {mine ? "Home's" : "Midnight Mob's"} chance to win it: {pct(c.before)} → <b style={{ color: c.after >= c.before ? "#86efac" : "#fca5a5" }}>{pct(c.after)}</b> (estimate)
                 </div>
-                <div style={S.label}>{mine ? "You give up" : "They give up"}</div>
+                <div style={S.label}>{mine ? "Home gives up" : "Midnight Mob gives up"}</div>
                 <div data-testid="subcard-giveup" style={{ fontSize: 15, color: "#fde68a" }}>{c.giveUp}</div>
               </>
             )}

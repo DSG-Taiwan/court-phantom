@@ -55,7 +55,7 @@ export function planRally(serving: Side, zone: ZoneKey, home: Lineup, away: Line
   const S = serving, R = other(S);
   const lane = ZONE_TEXT[zone];
   const team = (s: Side) => TEAM_NAME[s];
-  const s2 = (s: Side) => (s === "home" ? "us" : TEAM_NAME[s]);
+  const s2 = (s: Side) => TEAM_NAME[s];
   const chips: PhaseChip[] = [];
   const homeGood = (side: Side, good: boolean) => (side === "home" ? good : !good);
 
@@ -63,9 +63,10 @@ export function planRally(serving: Side, zone: ZoneKey, home: Lineup, away: Line
   const last = result.events[result.events.length - 1]!;
   const lastName = nm(last.side, last.slot);
   // "we" for us, "Midnight Mob" for them, with the right verb ending.
-  const subj = (s: Side) => (s === "home" ? "We" : team(s));
-  const sub = (s: Side) => (s === "home" ? "we" : team(s));
-  const v = (s: Side, verb: string) => (s === "home" ? verb : `${verb}s`);
+  // Both teams are named, so the verb always takes the singular form: "Home digs", "Midnight Mob digs".
+  const subj = (s: Side) => team(s);
+  const sub = (s: Side) => team(s);
+  const v = (_s: Side, verb: string) => `${verb}s`;
   const atk = (result.events.find((x) => x.kind === "attack") as { slot: number } | undefined)?.slot ?? 0;
   const description = ((): string => {
     switch (result.final) {

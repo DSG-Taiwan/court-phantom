@@ -43,7 +43,8 @@ button { font-family: inherit; font-size: 16px; min-height: 44px; }
   .cp-court-svg { max-height: 60dvh; width: auto; }
 }
 @media (min-width: 900px) {
-  .cp-court-svg { width: auto; height: calc(100dvh - 168px); max-height: none; min-height: 600px; }
+  /* the court fills exactly what is left under the header and scoreboard, so both benches are on screen */
+  .cp-court-svg { width: auto; height: calc(100dvh - 206px); max-height: none; min-height: 600px; }
 }
 
 /* ── Bench sheet: bottom sheet on narrow screens, docked right on landscape tablets ── */

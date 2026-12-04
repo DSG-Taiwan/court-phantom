@@ -11,7 +11,7 @@ import type { Side } from "./roster";
 import { profile } from "./roster";
 import { other } from "./rallySim";
 import type { RallyPlan } from "./rally";
-import { contact, feet, serviceSpot, NET_Y, type Pt } from "./geometry";
+import { contact, feet, floorGap, serviceSpot, NET_Y, SAVE_LIFT, type Pt } from "./geometry";
 
 export const T_WINDUP = 500;
 export const T_REACT = 800;
@@ -46,7 +46,7 @@ export function buildLegs(plan: RallyPlan): Leg[] {
   });
   if (pass.quality === "shank") {
     legs.push({
-      kind: "die", from: land, to: { x: land.x - 30, y: land.y + (R === "home" ? 34 : -34) }, arc: 22, dur: 450, end: "die",
+      kind: "die", from: land, to: floorGap(land), arc: 22, dur: 450, end: "die",
       actors: { [key(R, lane)]: "impact" },
     });
     return legs;
@@ -60,17 +60,17 @@ export function buildLegs(plan: RallyPlan): Leg[] {
   const attack = ev.find((e) => e.kind === "attack") as Extract<(typeof ev)[number], { kind: "attack" }>;
   const digger = contact(S, pS.diggerSlot);
   if (attack.result === "kill") {
-    legs.push({ kind: "attack", from: hitter, to: feet(S, 6), arc: 12, dur: 380, end: "floor",
+    legs.push({ kind: "attack", from: hitter, to: floorGap(feet(S, 6)), arc: 12, dur: 380, end: "floor",
       actors: { [key(R, pR.hitterSlot)]: "windup", [key(S, 6)]: "impact" } });
   } else if (attack.result === "stuffed") {
-    legs.push({ kind: "attack", from: hitter, to: { x: hitter.x - 16, y: NET_Y + (R === "home" ? 40 : -40) }, arc: 10, dur: 380, end: "floor",
+    legs.push({ kind: "attack", from: hitter, to: floorGap({ x: hitter.x, y: NET_Y + (R === "home" ? 30 : -30) }), arc: 10, dur: 380, end: "floor",
       actors: { [key(R, pR.hitterSlot)]: "impact" } });
   } else {
     legs.push({ kind: "attack", from: hitter, to: digger, arc: 12, dur: 380, end: "carry",
       actors: { [key(R, pR.hitterSlot)]: "windup", [key(S, pS.diggerSlot)]: "brace" } });
     const dig = ev.find((e) => e.kind === "dig") as Extract<(typeof ev)[number], { kind: "dig" }>;
     if (dig.result === "floor") {
-      legs.push({ kind: "dig", from: digger, to: { x: digger.x, y: digger.y + 22 }, arc: 8, dur: 300, end: "floor",
+      legs.push({ kind: "dig", from: digger, to: floorGap(digger), arc: 8, dur: 300, end: "floor",
         actors: { [key(S, pS.diggerSlot)]: "impact" } });
     } else {
       const ch = contact(S, pS.hitterSlot);
@@ -78,7 +78,7 @@ export function buildLegs(plan: RallyPlan): Leg[] {
         actors: { [key(S, pS.diggerSlot)]: "save", [key(S, pS.hitterSlot)]: "windup" } });
       const counter = ev.find((e) => e.kind === "counter") as Extract<(typeof ev)[number], { kind: "counter" }>;
       if (counter.result === "scored") {
-        legs.push({ kind: "counter", from: ch, to: feet(R, 5), arc: 14, dur: 420, end: "floor",
+        legs.push({ kind: "counter", from: ch, to: floorGap(feet(R, 5)), arc: 14, dur: 420, end: "floor",
           actors: { [key(S, pS.hitterSlot)]: "windup", [key(R, 5)]: "impact" } });
       } else {
         legs.push({ kind: "counter", from: ch, to: contact(R, pR.diggerSlot), arc: 14, dur: 420, end: "carry",
@@ -120,7 +120,7 @@ export function stageOf(legs: Leg[], elapsed: number | null): RallyStage {
 
 const actorsOf = (poses: Record<string, GhostPose>, shakeAmp: number, t: number): Record<string, ActorView> =>
   Object.fromEntries(Object.entries(poses).map(([k, pose]) => [k, {
-    pose, lift: pose === "save" ? -6 : 0, shake: pose === "impact" ? Math.sin(t * 0.05) * shakeAmp : 0,
+    pose, lift: pose === "save" ? -SAVE_LIFT : 0, shake: pose === "impact" ? Math.sin(t * 0.05) * shakeAmp : 0,
   }]));
 
 export function viewAt(plan: RallyPlan, legs: Leg[], elapsed: number | null): RallyView {
@@ -130,7 +130,7 @@ export function viewAt(plan: RallyPlan, legs: Leg[], elapsed: number | null): Ra
   const last = legs[legs.length - 1]!;
   const base: RallyView = {
     stage, showBall: false, ball: hand, ballR: 5, ballOpacity: 1, shadow: hand,
-    flightP: 0, trailP: 1, fxQ: 0, fxAt: last.to, legIndex: -1, actors: {},
+    flightP: 0, trailP: 1, fxQ: 0, fxAt: floorGap(last.to), legIndex: -1, actors: {},
   };
   if (stage === "idle" || elapsed === null) return base;
   const e = Math.max(0, elapsed);
@@ -162,7 +162,7 @@ export function viewAt(plan: RallyPlan, legs: Leg[], elapsed: number | null): Ra
     ...base, stage, showBall: true,
     ball: { x: gx, y: gy - arcY }, ballR: 5 + (leg.arc / 70) * 3 * Math.sin(Math.PI * t) + (idx === 0 ? 0 : 0.5),
     ballOpacity: dying ? 1 - 0.75 * q : 1, shadow: { x: gx, y: gy },
-    flightP: serveP, trailP: serveP, fxQ: q, fxAt: last.to, legIndex: idx,
+    flightP: serveP, trailP: serveP, fxQ: q, fxAt: floorGap(last.to), legIndex: idx,
     actors: actorsOf(leg.actors, stage === "done" ? 0 : 2.5 * (1 - q), e),
   };
 }

@@ -99,10 +99,10 @@ export function ZoneGrid({ receiving, current, onChange, chances, receivers, red
   const netFirst = receiving === "home";
   const net = <div aria-hidden style={{ gridColumn: "1 / -1", height: 3, borderRadius: 2, background: "#67e8f9", opacity: 0.6, margin: "1px 0" }} />;
   return (
-    <div role="group" aria-label={`Where the serve lands, on ${receiving === "home" ? "your" : "Midnight Mob's"} side`} data-testid="zone-grid">
+    <div role="group" aria-label={`Where the serve lands, on ${TEAM_NAME[receiving]}'s side`} data-testid="zone-grid">
       <div style={{ fontSize: 14, color: "#cbd5e1", marginBottom: 6 }}>
-        Serve lands on <b style={{ color: "#f1f5f9" }}>{receiving === "home" ? "your side" : "Midnight Mob's side"}</b>.
-        Each zone shows who receives and our estimated chance to win the rally.
+        Serve lands on <b style={{ color: "#f1f5f9" }}>{TEAM_NAME[receiving]}'s side</b>.
+        Each zone shows who receives and Home's estimated chance to win the rally.
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6 }}>
         {netFirst && net}
@@ -110,7 +110,7 @@ export function ZoneGrid({ receiving, current, onChange, chances, receivers, red
           const on = z === current;
           return (
             <button key={z} onClick={() => onChange(z)} aria-pressed={on} data-zone={z}
-              aria-label={`Zone ${ZONE_SLOT[z]}, ${ZONE_NAME[z].toLowerCase()}. ${receivers[z]} receives. Our chance ${pct(chances[z])}, estimated.${on ? " Selected." : ""}`}
+              aria-label={`Zone ${ZONE_SLOT[z]}, ${ZONE_NAME[z].toLowerCase()}. ${receivers[z]} receives. Home chance ${pct(chances[z])}, estimated.${on ? " Selected." : ""}`}
               style={{
                 cursor: "pointer", textAlign: "left", padding: "8px 9px", borderRadius: 10, minHeight: 74,
                 background: on ? "#3b1d0a" : "#0b1020", border: `2px solid ${on ? "#fb923c" : "#334155"}`,
@@ -147,7 +147,7 @@ export function MobMove({ plan, on, onToggle, committed, onOpenBench }: {
       {plan && on ? (
         <>
           <div data-testid="mob-move-line" style={{ fontSize: 15, fontWeight: 800, color: "#ffedd5", marginTop: 3 }}>
-            {committed ? "Brought on" : "Will bring on"} {plan.name} for {plan.outName} (slot {plan.slot}), whatever you do.
+            {committed ? "Brought on" : "Will bring on"} {plan.name} for {plan.outName} (slot {plan.slot}), whatever Home does.
           </div>
           <div style={{ fontSize: 14, color: "#fed7aa" }}>{plan.weakness}</div>
           <div style={{ fontSize: 14, color: "#f1f5f9", marginTop: 2 }}>Next rally: {plan.card.nextRally}</div>
@@ -174,6 +174,7 @@ const smallBtn = {
 } as const;
 
 // ── The rally result ─────────────────────────────────────────────────────────
+const LABEL_COLOR: Record<string, string> = { save: "#67e8f9", impact: "#fca5a5" };
 export function RallyCard({ plan, done, reducedMotion, lineupLabel }: { plan: RallyPlan; done: boolean; reducedMotion: boolean; lineupLabel: string }) {
   if (!done) {
     return (
@@ -187,9 +188,13 @@ export function RallyCard({ plan, done, reducedMotion, lineupLabel }: { plan: Ra
   return (
     <section data-testid="rally-card" data-winner={plan.winner} aria-label="Rally result" style={{ padding: "12px 14px", borderRadius: 12,
       background: win ? "#052e1a" : "#2a0a0d", border: `1.5px solid ${win ? "#22c55e" : "#ef4444"}` }}>
-      <div style={{ fontSize: 13, fontWeight: 800, color: "#cbd5e1", letterSpacing: 0.6, textTransform: "uppercase" }}>{lineupLabel}</div>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <div style={{ fontSize: 13, fontWeight: 800, color: "#cbd5e1", letterSpacing: 0.6, textTransform: "uppercase" }}>{lineupLabel}</div>
+        <span data-testid="rally-label" style={{ fontSize: 15, fontWeight: 900, letterSpacing: 1, padding: "2px 10px", borderRadius: 8,
+          color: LABEL_COLOR[plan.finish], border: `1.5px solid ${LABEL_COLOR[plan.finish]}`, background: "#070a16" }}>{plan.label}</span>
+      </div>
       <div data-testid="rally-point" style={{ fontSize: 20, fontWeight: 900, color: win ? "#bbf7d0" : "#fecaca" }}>
-        Point to {win ? "your team" : TEAM_NAME.away} · +1
+        Point to {TEAM_NAME[plan.winner]} · +1
       </div>
       <div data-testid="rally-line" style={{ fontSize: 16, color: "#f8fafc", fontWeight: 700, margin: "4px 0 8px" }}>{plan.description}</div>
       <ol data-testid="rally-chips" style={{ listStyle: "none", display: "flex", flexDirection: "column", gap: 3 }}>
@@ -200,7 +205,7 @@ export function RallyCard({ plan, done, reducedMotion, lineupLabel }: { plan: Ra
         ))}
       </ol>
       <div data-testid="rally-seed" style={{ fontSize: 13, color: "#94a3b8", marginTop: 8 }}>
-        Seed {plan.seed} · our win chance {pct(plan.winChance)} is an estimate
+        Seed {plan.seed} · Home win chance {pct(plan.winChance)} is an estimate
       </div>
     </section>
   );
@@ -220,7 +225,7 @@ export function CompareList({ rows, zoneLabel }: { rows: CompareRow[]; zoneLabel
         }}>
           <span>{r.label}</span>
           <span style={{ whiteSpace: "nowrap" }}>
-            <span style={{ color: r.won ? "#86efac" : "#fca5a5" }}>{r.won ? "✓ our point" : "✗ their point"}</span>
+            <span style={{ color: r.won ? "#86efac" : "#fca5a5" }}>{r.won ? "✓ Home point" : "✗ Mob point"}</span>
             <span style={{ color: "#94a3b8", marginLeft: 8, fontWeight: 600 }}>{pct(r.chance)}</span>
           </span>
         </div>

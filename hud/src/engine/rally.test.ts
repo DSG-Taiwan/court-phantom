@@ -146,7 +146,7 @@ describe("sub cards lead with what changes next rally, then what you give up", (
     expect(off.helps).toBe(false);
     expect(off.nextRally).toMatch(/No change this rally.*zone 5.*zone 4/);
     const serving = describeSub(setup("home", "slot4"), "home", 4, "p_A", 0);
-    expect(serving.nextRally).toMatch(/only helps when you receive/);
+    expect(serving.nextRally).toMatch(/only helps when Home receives, and Home is serving/);
   });
   it("Passer B: a setter who bails out imperfect passes, gives up block", () => {
     const c = describeSub(setup("away", "slot4"), "home", 2, "p_B", 0);
@@ -237,5 +237,73 @@ describe("the server stands behind their own end line and serves from the hand",
     expect(viewAt(p, legs, T_WINDUP + legs[0]!.dur).flightP).toBeCloseTo(1, 5);
     expect(prev).toBeGreaterThan(0.99);
     expect(seedForPossession("away", "slot4")).toBe("cp2:away:slot4:6");
+  });
+});
+
+// ── Layout rules for the capture pass ───────────────────────────────────────
+import * as G from "./geometry";
+
+describe("layout: ghosts, servers, benches and the impact spot", () => {
+  const SLOTS = [1, 2, 3, 4, 5, 6] as const;
+  // Ghost figure box is 40 x 52 local units; horns reach 2 above it, arms 9 beyond each side in the impact pose.
+  const ghostBox = (side: "home" | "away", slot: (typeof SLOTS)[number], lift = 0) => {
+    const c = G.cell(side, slot), cx = c.x + c.w / 2, s = G.GHOST_SCALE;
+    const top = c.y + G.GHOST_TOP - 2 * s - G.BOB - lift;
+    return { left: cx - 29 * s - 3, right: cx + 29 * s + 3, top, bottom: c.y + G.GHOST_TOP + 52 * s };
+  };
+  it("every on-court ghost stays inside the end lines through its idle bounce and a save lift", () => {
+    for (const side of ["home", "away"] as const) for (const slot of SLOTS) {
+      const b = ghostBox(side, slot, G.SAVE_LIFT);
+      expect(b.top, `${side} ${slot} top`).toBeGreaterThan(G.COURT_TOP);
+      expect(b.bottom, `${side} ${slot} bottom`).toBeLessThan(G.COURT_BOTTOM);
+    }
+  });
+  it("names and notes stay inside their own half, clear of the net tape", () => {
+    for (const side of ["home", "away"] as const) for (const slot of SLOTS) {
+      const c = G.cell(side, slot);
+      const noteBottom = c.y + G.NOTE_Y + 2;
+      if (side === "away") expect(noteBottom).toBeLessThan(G.NET_Y - 4.5);
+      expect(c.y + G.NAME_Y - 13).toBeGreaterThan(ghostBox(side, slot).bottom - 1);
+    }
+  });
+  it("both servers and their whole toss stay behind their own end line", () => {
+    for (const side of ["away", "home"] as const) {
+      const sp = G.serviceSpot(side);
+      const top = sp.y - G.BOB, bottom = sp.y + 52 * sp.scale;
+      if (side === "away") expect(bottom).toBeLessThan(G.COURT_TOP); else expect(top).toBeGreaterThan(G.COURT_BOTTOM);
+      const p = planRally(side, "slot4", H, A), legs = buildLegs(p);
+      for (let t = 0; t < T_WINDUP; t += 20) {
+        const ball = viewAt(p, legs, t).ball;
+        expect(behindEndLine(side, { x: ball.x, y: ball.y - 4.5 }), `${side} toss top t=${t}`).toBe(true);
+        expect(behindEndLine(side, { x: ball.x, y: ball.y + 4.5 }), `${side} toss bottom t=${t}`).toBe(true);
+      }
+    }
+  });
+  it("the Mob bench row sits above the server and its toss, and the Home bench below the Home server", () => {
+    const benchBottomAway = G.AWAY_BENCH_Y + G.BENCH_H;
+    const away = G.serviceSpot("away");
+    expect(benchBottomAway).toBeLessThan(away.y - G.BOB);                 // ghost
+    expect(benchBottomAway).toBeLessThan(away.hand.y - 14 - 4.5);         // highest point of the toss
+    const home = G.serviceSpot("home");
+    expect(home.y + 52 * home.scale).toBeLessThan(G.HOME_BENCH_Y);
+    expect(G.HOME_BENCH_Y + G.BENCH_H).toBeLessThanOrEqual(G.H);
+  });
+  it("every rally ends its impact on a clear patch of floor: no ghost, no name", () => {
+    for (const s of ["away", "home"] as const) for (const z of ZONE_KEYS) {
+      for (const [h, a] of [[H, A], [applySwap(H, 4, "p_A"), applySwap(A, 6, "o_DEF")]] as const) {
+        const p = planRally(s, z, h, a), legs = buildLegs(p);
+        const fx = viewAt(p, legs, totalTime(legs)).fxAt;
+        const fxBox = { left: fx.x - 26, right: fx.x + 26, top: fx.y - 12, bottom: fx.y + 12 };
+        for (const side of ["home", "away"] as const) for (const slot of SLOTS) {
+          const g = ghostBox(side, slot);
+          const c = G.cell(side, slot), cx = c.x + c.w / 2;
+          const name = { left: cx - 46, right: cx + 46, top: c.y + G.NAME_Y - 13, bottom: c.y + G.NOTE_Y + 3 };
+          for (const [what, b] of [["ghost", g], ["name", name]] as const) {
+            const hit = fxBox.left < b.right && fxBox.right > b.left && fxBox.top < b.bottom && fxBox.bottom > b.top;
+            expect(hit, `${s} ${z}: impact at ${fx.x.toFixed(0)},${fx.y.toFixed(0)} hits ${side} ${slot} ${what}`).toBe(false);
+          }
+        }
+      }
+    }
   });
 });

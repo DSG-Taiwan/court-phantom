@@ -6,7 +6,7 @@
  */
 import type { Slot } from "./types";
 import { MatchState, buildResultSet } from "./matchState";
-import { AWAY_SNAPSHOT, AWAY_BENCH_CANDIDATES, AWAY_PLAYER_NAMES, HOME_PLAYER_NAMES } from "./fixture2";
+import { AWAY_SNAPSHOT, AWAY_BENCH_CANDIDATES, AWAY_PLAYER_NAMES, HOME_PLAYER_NAMES, TEAM_NAME } from "./fixture2";
 import { profile, BENCH_INFO, type Lineup, type Side, type TeamProfile } from "./roster";
 import { ZONE_SLOT, ZONE_TEXT, winChance, type ZoneKey, type Setup } from "./rallySim";
 
@@ -81,9 +81,9 @@ export function describeSub(
   } else if (info?.role === "receiver" && side !== setup.serving) {
     nextRally = `No change this rally: the serve is aimed at zone ${laneSlot}, and ${name} would play zone ${slot}.`;
   } else if (info?.role === "receiver") {
-    nextRally = `No change this rally: ${name} only helps when ${side === "home" ? "you receive" : "they receive"}, and ${side === "home" ? "you are" : "they are"} serving.`;
+    nextRally = `No change this rally: ${name} only helps when ${TEAM_NAME[side]} receives, and ${TEAM_NAME[side]} is serving.`;
   } else if (info?.role === "defender" && side !== setup.serving) {
-    nextRally = `No change this rally: ${name} digs hard-driven balls, and ${side === "home" ? "you are" : "they are"} receiving.`;
+    nextRally = `No change this rally: ${name} digs hard-driven balls, and ${TEAM_NAME[side]} is receiving.`;
   } else {
     nextRally = "No change this rally.";
   }
