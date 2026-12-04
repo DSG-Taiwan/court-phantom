@@ -2,11 +2,10 @@
  * Court Phantom — court geometry (pure). One court, one coordinate system.
  *
  * Top to bottom:
- *   Midnight Mob bench (one row, left sideline)
- *   Midnight Mob service band (behind their end line; the toss stays below the bench)
+ *   Midnight Mob service band (behind their end line; the whole toss stays inside the view)
  *   ── far end line ──  away back row · away front row  ═ net ═  home front row · home back row  ── near end line ──
  *   Home service band (behind our end line; the toss rises toward the court but stays behind the line)
- *   Home bench (one row, left sideline)
+ *   (The benches are drawn beside the court, not on it: see Benches.tsx.)
  *
  * Slot layout, seen from the coach's seat. Each team faces the net:
  *   home  front 4 3 2   back 5 6 1      (slot 1 is back-right)
@@ -19,9 +18,6 @@ export const W = 340;
 export const ROW_H = 90;
 export const COL_W = W / 3;
 
-/** Bench rows: one line of ghosts, 30 units tall. */
-export const BENCH_H = 30;
-export const AWAY_BENCH_Y = 12;
 /** Service bands. */
 export const SERVER_SCALE = 0.85;
 export const AWAY_SERVER_Y = 64;
@@ -29,8 +25,13 @@ export const COURT_TOP = 116;
 export const NET_Y = COURT_TOP + 2 * ROW_H + 2;
 export const COURT_BOTTOM = NET_Y + 2 + 2 * ROW_H;
 export const HOME_SERVER_Y = COURT_BOTTOM + 20;
-export const HOME_BENCH_Y = COURT_BOTTOM + 68;
-export const H = COURT_BOTTOM + 100;
+/**
+ * The drawn area. The benches live outside the court drawing (Benches.tsx), so the view is just the
+ * court and both service bands: from above the Mob server's toss to below the Home server.
+ */
+export const VIEW_TOP = 34;
+export const VIEW_BOTTOM = COURT_BOTTOM + 72;
+export const VIEW_H = VIEW_BOTTOM - VIEW_TOP;
 
 /** Where a ghost sits inside its cell. Chosen so the idle bounce and a save lift stay inside the end lines. */
 export const GHOST_SCALE = 0.85;

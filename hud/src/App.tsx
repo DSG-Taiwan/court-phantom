@@ -14,7 +14,8 @@
  */
 import { useState, useCallback, useEffect, useMemo } from "react";
 import { useDualMatch } from "./hooks/useDualMatch";
-import { DualCourtSVG, type BenchGhost, type Preview } from "./components/DualCourtSVG";
+import { DualCourtSVG, type Preview } from "./components/DualCourtSVG";
+import { BenchColumn, BenchSection, type BenchGhost } from "./components/Benches";
 import { TeamBenchSheet, ConfirmSub, REASON_PLAIN, type BenchEntry } from "./components/BenchPanel";
 import { ConfirmToast } from "./components/ConfirmToast";
 import { Scoreboard, ActionBar, ZoneGrid, MobMove, RallyCard, CompareList, type Act, type CompareRow } from "./components/GamePanels";
@@ -27,6 +28,21 @@ import { planRally, scoreAfter, SCORE_BASE } from "./engine/rally";
 import { BENCH_INFO, type Lineup, type Side } from "./engine/roster";
 import { RevisionMismatchError, type BenchPanel } from "./engine/dualMatch";
 import type { Slot } from "./engine/types";
+
+/** Same breakpoint as the two-column layout in index.css. */
+const WIDE = "(min-width: 900px)";
+function useMedia(query: string): boolean {
+  const mq = typeof window !== "undefined" ? window.matchMedia(query) : null;
+  const [on, setOn] = useState(() => mq?.matches ?? false);
+  useEffect(() => {
+    if (!mq) return;
+    const h = (e: MediaQueryListEvent) => setOn(e.matches);
+    mq.addEventListener("change", h);
+    setOn(mq.matches);
+    return () => mq.removeEventListener("change", h);
+  }, [query]); // eslint-disable-line react-hooks/exhaustive-deps
+  return on;
+}
 
 function useReducedMotion(): boolean {
   const mq = typeof window !== "undefined" ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
@@ -47,6 +63,7 @@ const zoneOf = (slot: Slot) => `slot${slot}` as ZoneKey;
 
 export default function App() {
   const rm = useReducedMotion();
+  const wide = useMedia(WIDE);
   const { loadStatus, homeSnap, awaySnap, confirmedHomeSwap, openBenchPanel, previewSwap, commitHomeSwap, commitAwaySwap, resetAwayForReplay } = useDualMatch();
 
   const [serving, setServing] = useState<Side>("away");
@@ -248,6 +265,11 @@ export default function App() {
   const lineupLabel = homeCommit ? `Home with ${HOME_PLAYER_NAMES[homeCommit.player_in]} · substitution made`
     : ranWith?.pid ? `Home with ${HOME_PLAYER_NAMES[ranWith.pid]} · preview, no sub used` : "Home holds";
 
+  const bench = {
+    home: { ghosts: benchGhosts("home", homeEntries, homePick?.pid ?? null), used: homeSnap.substitutionCount, cap: homeSnap.substitutionCap },
+    away: { ghosts: benchGhosts("away", awayEntries, mobActive && !mobCommitted ? mobPlanRaw!.pid : null), used: awaySnap.substitutionCount, cap: awaySnap.substitutionCap },
+  };
+
   return (
     <div style={{ minHeight: "100dvh", display: "flex", flexDirection: "column" }}>
       <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, padding: "8px 14px", borderBottom: "1px solid #1e293b", background: "#05070f", minHeight: 56 }}>
@@ -270,12 +292,14 @@ export default function App() {
         <section className="cp-courtcol" aria-label="Court">
           <Scoreboard score={score} serving={serving} popSide={rallyDone && plan ? plan.winner : null} reducedMotion={rm}
             subs={{ home: { used: homeSnap.substitutionCount, cap: homeSnap.substitutionCap }, away: { used: awaySnap.substitutionCount, cap: awaySnap.substitutionCap } }} />
-          <DualCourtSVG
-            homeSnap={homeSnap} awaySnap={awaySnap} names={NAMES} serving={serving} aim={aim} previews={previews}
-            committed={{ home: homeCommit ? (homeCommit.slot as Slot) : undefined, away: mobCommitted && mobPlanRaw ? mobPlanRaw.slot : undefined }}
-            bench={{ home: benchGhosts("home", homeEntries, homePick?.pid ?? null), away: benchGhosts("away", awayEntries, mobActive && !mobCommitted ? mobPlanRaw!.pid : null) }}
-            reducedMotion={rm} rally={mode === "simulate" && plan ? { runId, active: true, plan } : null}
-            onRallyDone={onRallyDone} onPlayerTap={handleTap} />
+          <div className="cp-courtrow">
+            {wide && <BenchColumn bench={bench} />}
+            <DualCourtSVG
+              homeSnap={homeSnap} awaySnap={awaySnap} names={NAMES} serving={serving} aim={aim} previews={previews}
+              committed={{ home: homeCommit ? (homeCommit.slot as Slot) : undefined, away: mobCommitted && mobPlanRaw ? mobPlanRaw.slot : undefined }}
+              reducedMotion={rm} rally={mode === "simulate" && plan ? { runId, active: true, plan } : null}
+              onRallyDone={onRallyDone} onPlayerTap={handleTap} />
+          </div>
         </section>
 
         <aside className="cp-sidecol" aria-label="Controls">
@@ -299,6 +323,7 @@ export default function App() {
           )}
           {zone && <MobMove plan={mobPlanRaw} on={mobOn} onToggle={mode === "plan" ? () => setMobOn((v) => !v) : undefined} committed={mobCommitted} onOpenBench={() => setSheet({ side: "away" })} />}
 
+          {!wide && <BenchSection bench={bench} />}
           <div style={{ fontSize: 13, color: "#94a3b8", textAlign: "center" }}>Estimates come from fixture ratings · simulation only · not a full NCAA rules engine</div>
         </aside>
       </div>

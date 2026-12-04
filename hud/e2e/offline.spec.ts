@@ -435,12 +435,41 @@ for (const vp of VIEWPORTS) {
   });
 }
 // ═══ H. Capture acceptance: setup / Hold stuffed / Passer A block / post-sub, bench never jumps, ghosts clear the end lines ═══
+/**
+ * Bench slot boxes. Wide screens: measured against the court outline (the court never moves, so neither may
+ * the bench). Portrait: measured against the Benches section, which sits below controls that change height.
+ */
 async function benchBoxes(page: Page, side: "home" | "away") {
-  return page.evaluate((s) => [0, 1].map((i) => {
-    const g = document.querySelector(`[data-testid=bench-slot-${s}-${i}]`)!;
-    const r = g.getBoundingClientRect();
-    return { x: Math.round(r.left), y: Math.round(r.top), player: g.getAttribute("data-player"), state: g.getAttribute("data-state") };
-  }), side);
+  return page.evaluate((s) => {
+    const benches = document.querySelector("[data-testid=benches]")!;
+    const ref = (benches.getAttribute("data-layout") === "column" ? document.querySelector("[data-testid=court-outline]")! : benches).getBoundingClientRect();
+    return [0, 1].map((i) => {
+      const g = document.querySelector(`[data-testid=bench-slot-${s}-${i}]`)!;
+      const r = g.getBoundingClientRect();
+      return { x: Math.round(r.left - ref.left), y: Math.round(r.top - ref.top), w: Math.round(r.width), h: Math.round(r.height),
+        player: g.getAttribute("data-player"), state: g.getAttribute("data-state") };
+    });
+  }, side);
+}
+/** Where the benches are, against the court, its net and the controls. */
+async function benchLayout(page: Page) {
+  return page.evaluate(() => {
+    const box = (sel: string) => document.querySelector(sel)!.getBoundingClientRect();
+    const court = box("[data-testid=court]"), o = box("[data-testid=court-outline]"), net = box("[data-testid=net] rect[fill='url(#net-mesh)']");
+    const away = box("[data-testid=bench-away]"), home = box("[data-testid=bench-home]");
+    const controls = box("[aria-label=Controls]"), action = box("[data-testid=action-bar]");
+    const benches = document.querySelector("[data-testid=benches]")!;
+    const netY = (net.top + net.bottom) / 2;
+    const names = [...document.querySelectorAll("[data-testid=bench-name]")].map((e) => parseFloat(getComputedStyle(e).fontSize));
+    return {
+      layout: benches.getAttribute("data-layout"), inSvg: document.querySelectorAll("svg [data-testid^=bench]").length,
+      awayMid: (away.top + away.bottom) / 2, homeMid: (home.top + home.bottom) / 2,
+      awayTop: away.top, awayBottom: away.bottom, homeTop: home.top, homeBottom: home.bottom,
+      benchRight: Math.max(away.right, home.right), benchLeft: Math.min(away.left, home.left), benchTop: Math.min(away.top, home.top),
+      courtLeft: o.left, courtRight: o.right, courtTop: o.top, courtBottom: o.bottom, svgBottom: court.bottom, svgLeft: court.left, svgRight: court.right, netY,
+      controlsLeft: controls.left, actionBottom: action.bottom, minName: Math.min(...names), nameCount: names.length,
+    };
+  });
 }
 /** Samples every ghost's box across one full idle bounce (3.2 s) and returns the worst overlap with the end lines. */
 async function endLineCheck(page: Page, ms: number) {
@@ -514,18 +543,30 @@ for (const vp of VIEWPORTS) {
     expect(idle.serverIn, "serving ghost inside the court").toBe(0);
     await expect(page.getByTestId("server-away")).toHaveAttribute("data-behind-end-line", "true");
 
-    // Mob bench: left sideline, above the far end line, clear of the server and the scoreboard
-    const geo = await page.evaluate(() => {
-      const b = document.querySelector("[data-testid=bench-away]")!.getBoundingClientRect();
-      const s = document.querySelector("[data-testid=server-away] [data-testid=ghost]")!.getBoundingClientRect();
-      const o = document.querySelector("[data-testid=court-outline]")!.getBoundingClientRect();
-      const sb = document.querySelector("[data-testid=scoreboard]")!.getBoundingClientRect();
-      return { benchLeft: b.left - o.left, benchBottom: b.bottom, serverTop: s.top, courtTop: o.top, scoreboardBottom: sb.bottom, benchTop: b.top };
-    });
-    expect(Math.abs(geo.benchLeft), "bench aligned with the left sideline").toBeLessThan(6);
-    expect(geo.benchBottom, "bench above the server").toBeLessThan(geo.serverTop);
-    expect(geo.benchBottom, "bench above the far end line").toBeLessThan(geo.courtTop);
-    expect(geo.benchTop, "bench below the scoreboard").toBeGreaterThan(geo.scoreboardBottom);
+    // Benches are off the court and its service bands: a slim column left of the court on wide screens,
+    // each bench beside its own half; a compact section below the controls on portrait
+    const geo = await benchLayout(page);
+    expect(geo.inSvg, "bench drawn inside the court").toBe(0);
+    expect(geo.minName, "bench names").toBeGreaterThanOrEqual(14);
+    expect(geo.nameCount).toBe(4);
+    if (vp.width >= 900) {
+      expect(geo.layout).toBe("column");
+      expect(geo.benchRight, "benches left of the court drawing").toBeLessThanOrEqual(geo.svgLeft);
+      expect(geo.courtLeft - geo.benchRight, "slim column, close to the court").toBeLessThan(40);
+      expect(geo.benchRight - geo.benchLeft, "slim column").toBeLessThanOrEqual(180);
+      expect(geo.controlsLeft, "controls right of the court").toBeGreaterThanOrEqual(geo.svgRight);
+      expect(geo.awayTop, "Mob bench beside the Mob half").toBeGreaterThanOrEqual(geo.courtTop);
+      expect(geo.awayBottom).toBeLessThanOrEqual(geo.netY);
+      expect(geo.homeTop, "Home bench beside the Home half").toBeGreaterThanOrEqual(geo.netY);
+      expect(geo.homeBottom).toBeLessThanOrEqual(geo.courtBottom);
+      expect(Math.abs(geo.awayMid - (geo.courtTop + geo.netY) / 2), "Mob bench centred on its half").toBeLessThan(4);
+      expect(Math.abs(geo.homeMid - (geo.netY + geo.courtBottom) / 2), "Home bench centred on its half").toBeLessThan(4);
+    } else {
+      expect(geo.layout).toBe("section");
+      expect(geo.benchTop, "benches below the controls").toBeGreaterThan(geo.actionBottom);
+      expect(geo.benchTop, "benches below the court and the Home service band").toBeGreaterThan(geo.svgBottom);
+      expect(Math.abs(geo.awayTop - geo.homeTop), "both teams side by side").toBeLessThan(2);
+    }
     const before = await benchBoxes(page, "away");
     const homeBefore = await benchBoxes(page, "home");
     await shot(page, vp, "20-initial-serve-setup");
@@ -538,7 +579,7 @@ for (const vp of VIEWPORTS) {
     expect(await endingSide(page)).toEqual({ fx: "home", ball: "home" });
     const subsBefore = await page.getByTestId("subs-home").textContent();
     const afterMobSub = await benchBoxes(page, "away");
-    expect(afterMobSub.map((b) => [b.x, b.y])).toEqual(before.map((b) => [b.x, b.y]));    // no jump
+    expect(afterMobSub.map((b) => [b.x, b.y, b.w, b.h])).toEqual(before.map((b) => [b.x, b.y, b.w, b.h]));    // no jump
     expect(afterMobSub[1]).toMatchObject({ player: "o_S6", state: "out" });                 // Müller takes Vega's slot
     await page.getByTestId("replay-with-sub").click();
     await sheet(page).getByTestId("subcard-p_A").getByTestId("preview-sub").click();
@@ -577,7 +618,7 @@ for (const vp of VIEWPORTS) {
     await page.getByTestId("confirm-yes").click();
     await expect(cell(page, "Passer A, slot 4")).toHaveAttribute("data-mark", "committed");
     const homeAfter = await benchBoxes(page, "home");
-    expect(homeAfter.map((b) => [b.x, b.y])).toEqual(homeBefore.map((b) => [b.x, b.y]));
+    expect(homeAfter.map((b) => [b.x, b.y, b.w, b.h])).toEqual(homeBefore.map((b) => [b.x, b.y, b.w, b.h]));
     expect(homeAfter[0]).toMatchObject({ player: "p_OUT", state: "out" });                  // Casey OUT takes A's slot
     expect((await benchBoxes(page, "away")).map((b) => [b.x, b.y])).toEqual(before.map((b) => [b.x, b.y]));
     const post = await endLineCheck(page, 3400);
@@ -585,13 +626,14 @@ for (const vp of VIEWPORTS) {
     await page.waitForTimeout(3700);   // let the confirmation toast clear before the capture
     await shot(page, vp, "22-post-sub-lineup");
 
-    // and with Home serving: server and toss behind the near end line, Home bench below it
+    // and with Home serving: server and toss behind the near end line, clear of both benches
     await page.getByRole("button", { name: "Home serves" }).click();
     await zoneBtn(page, 4).click();
     const homeServe = await endLineCheck(page, 1200);
     expect(homeServe.onCourtOut).toBe(0);
     expect(homeServe.serverIn).toBe(0);
     await expect(page.getByTestId("server-home")).toHaveAttribute("data-behind-end-line", "true");
+    expect((await benchBoxes(page, "home")).map((b) => [b.x, b.y, b.w, b.h])).toEqual(homeAfter.map((b) => [b.x, b.y, b.w, b.h]));
     await shot(page, vp, "23-home-serve-setup");
     await browser.close();
   });

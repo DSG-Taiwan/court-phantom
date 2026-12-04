@@ -279,14 +279,14 @@ describe("layout: ghosts, servers, benches and the impact spot", () => {
       }
     }
   });
-  it("the Mob bench row sits above the server and its toss, and the Home bench below the Home server", () => {
-    const benchBottomAway = G.AWAY_BENCH_Y + G.BENCH_H;
+  it("with the benches off the court, the view holds both servers, the whole toss and the bunting", () => {
     const away = G.serviceSpot("away");
-    expect(benchBottomAway).toBeLessThan(away.y - G.BOB);                 // ghost
-    expect(benchBottomAway).toBeLessThan(away.hand.y - 14 - 4.5);         // highest point of the toss
+    expect(G.VIEW_TOP + 8, "bunting above the toss").toBeLessThan(away.hand.y - 14 - 4.5);   // highest point of the toss
+    expect(G.VIEW_TOP).toBeLessThan(away.y - G.BOB - 2 * away.scale);                         // horns
     const home = G.serviceSpot("home");
-    expect(home.y + 52 * home.scale).toBeLessThan(G.HOME_BENCH_Y);
-    expect(G.HOME_BENCH_Y + G.BENCH_H).toBeLessThanOrEqual(G.H);
+    expect(home.y + 52 * home.scale).toBeLessThan(G.VIEW_BOTTOM);
+    expect(home.name.y + 7).toBeLessThan(G.VIEW_BOTTOM);
+    expect(G.VIEW_H).toBe(G.VIEW_BOTTOM - G.VIEW_TOP);
   });
   it("every rally ends its impact on a clear patch of floor: no ghost, no name", () => {
     for (const s of ["away", "home"] as const) for (const z of ZONE_KEYS) {

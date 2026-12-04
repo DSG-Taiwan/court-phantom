@@ -10,12 +10,10 @@
  *   preview    dashed violet ring  "Preview · no sub used"
  *   committed  green ring + ✓      a substitution that was really made
  *
- * Benches sit on the left sideline, outside the end lines: Midnight Mob above the far end line, Home
- * below the near one. Each bench keeps a fixed slot per player, so nothing moves when a sub is made:
- * the player who comes off takes the incoming player's place on the bench.
+ * The benches are not drawn here: they sit beside the court (Benches.tsx), so the court and both
+ * service bands stay clear.
  *
- * The active server stands behind their own end line, below/above the bench, and the ball leaves
- * their raised hand. Every on-court ghost stays inside the end lines through its idle bounce.
+ * The active server stands behind their own end line, and the ball leaves their raised hand. Every on-court ghost stays inside the end lines through its idle bounce.
  */
 import type { Slot } from "../engine/types";
 import type { Side } from "../engine/roster";
@@ -25,20 +23,11 @@ import { buildLegs, viewAt, totalTime, landTime, reboundStreak, key, type RallyV
 import { useRallyElapsed } from "../hooks/useRallyElapsed";
 import { GhostFigure, type GhostTone } from "./GhostFigure";
 import {
-  W, H, NET_Y, ROW_H, COURT_TOP, COURT_BOTTOM, AWAY_BENCH_Y, HOME_BENCH_Y,
+  W, NET_Y, ROW_H, COURT_TOP, COURT_BOTTOM, VIEW_TOP, VIEW_H,
   GHOST_SCALE, GHOST_TOP, FEET_Y, NAME_Y, NOTE_Y,
   cell, serviceSpot, behindEndLine, type Cell,
 } from "../engine/geometry";
 
-export interface BenchGhost {
-  id: string; name: string; role: string;
-  /** Can't enter right now (slot rule, no subs left, ...). */
-  blocked?: boolean;
-  /** Being previewed on court: the bench slot stays, faded. */
-  previewed?: boolean;
-  /** This bench slot now holds the player who came off. */
-  out?: boolean;
-}
 export interface Preview { slot: Slot; pid: string; name: string; note: string }
 export interface RallyProp { runId: number; active: boolean; plan: RallyPlan }
 type Names = Record<string, string>;
@@ -50,7 +39,6 @@ export interface DualCourtProps {
   aim: { side: Side; slot: Slot } | null;
   previews: { home?: Preview; away?: Preview };
   committed: { home?: Slot; away?: Slot };
-  bench: { home: BenchGhost[]; away: BenchGhost[] };
   reducedMotion: boolean;
   rally?: RallyProp | null;
   onRallyDone?: () => void;
@@ -126,36 +114,6 @@ function ServerView({ side, name, actor, rm, onTap }: {
   );
 }
 
-// ── a bench row on the left sideline: fixed slots, so it never jumps ─────────
-export const BENCH_SLOT_W = 104;
-export const BENCH_X0 = 4;
-export const BENCH_LABEL_W = 100;
-function BenchRow({ side, label, ghosts, used, cap, y }: { side: Side; label: string; ghosts: BenchGhost[]; used: number; cap: number; y: number }) {
-  const left = cap - used;
-  void used;
-  const color = left === 0 ? "#fca5a5" : left === 1 ? "#fdba74" : "#86efac";
-  return (
-    <g data-testid={`bench-${side}`} pointerEvents="none">
-      <text x={BENCH_X0} y={y + 12} fontSize={10.5} fontWeight={800} fill="#e2e8f0" letterSpacing={0.4} {...TEXT}>{label}</text>
-      <text data-testid={`subs-${side}`} x={BENCH_X0} y={y + 25} fontSize={10.5} fontWeight={700} fill={color} {...TEXT}>
-        BENCH · {left === 0 ? "none left" : `${left} left`}
-      </text>
-      {ghosts.map((g, i) => {
-        const gx = BENCH_X0 + BENCH_LABEL_W + i * BENCH_SLOT_W;
-        const dim = g.blocked || g.out;
-        return (
-          <g key={`slot${i}`} data-testid={`bench-slot-${side}-${i}`} data-player={g.id} data-state={g.out ? "out" : g.blocked ? "blocked" : g.previewed ? "previewed" : "ready"}
-            transform={`translate(${gx} ${y})`} opacity={g.previewed ? 0.4 : 1}>
-            <GhostFigure x={0} y={2} scale={0.5} team={side} tone={dim ? "dim" : "normal"} />
-            <text x={24} y={14} fontSize={NAME_FONT} fontWeight={700} fill={dim ? "#94a3b8" : "#f1f5f9"} data-testid="player-name" {...TEXT}>{short(g.name)}</text>
-            <text x={24} y={27} fontSize={10} fill="#cbd5e1" {...TEXT}>{g.out ? "subbed out" : g.blocked ? "can't enter" : g.previewed ? "previewing" : g.role}</text>
-          </g>
-        );
-      })}
-    </g>
-  );
-}
-
 // ── the impact effect: on a clear patch of floor, no text ────────────────────
 function FinishFx({ view, plan }: { view: RallyView; plan: RallyPlan }) {
   const { x, y } = view.fxAt;
@@ -195,7 +153,7 @@ function Net() {
 
 // ── the court ────────────────────────────────────────────────────────────────
 export function DualCourtSVG({
-  homeSnap, awaySnap, names, serving, aim, previews, committed, bench,
+  homeSnap, awaySnap, names, serving, aim, previews, committed,
   reducedMotion: rm, rally, onRallyDone, onPlayerTap,
 }: DualCourtProps) {
   const legs = rally?.active ? buildLegs(rally.plan) : null;
@@ -246,7 +204,8 @@ export function DualCourtSVG({
   });
 
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} width="100%" className="cp-court-svg" data-testid="court"
+    <svg viewBox={`0 ${VIEW_TOP} ${W} ${VIEW_H}`} width="100%" className="cp-court-svg" data-testid="court"
+      style={{ aspectRatio: `${W} / ${VIEW_H}` }}
       role="img" aria-label="Court. Midnight Mob on top, Home below."
       data-rally-stage={stage} data-serving={serving}
       data-finish={rally?.active ? rally.plan.finish : undefined}
@@ -289,7 +248,7 @@ export function DualCourtSVG({
 
       {/* bunting */}
       {Array.from({ length: 15 }, (_, i) => (
-        <path key={i} d={`M${i * 24} 0 L${i * 24 + 12} 8 L${i * 24 + 24} 0 Z`} fill={i % 2 ? "#9a3412" : "#5b21b6"} opacity={0.5} />
+        <path key={i} d={`M${i * 24} ${VIEW_TOP} L${i * 24 + 12} ${VIEW_TOP + 8} L${i * 24 + 24} ${VIEW_TOP} Z`} fill={i % 2 ? "#9a3412" : "#5b21b6"} opacity={0.5} />
       ))}
 
       {/* perimeter and subtle attack lines */}
@@ -301,8 +260,6 @@ export function DualCourtSVG({
       <Net />
       {renderTeam("home")}
 
-      <BenchRow side="away" label="MIDNIGHT MOB" ghosts={bench.away} used={awaySnap.substitutionCount} cap={awaySnap.substitutionCap} y={AWAY_BENCH_Y} />
-      <BenchRow side="home" label="HOME" ghosts={bench.home} used={homeSnap.substitutionCount} cap={homeSnap.substitutionCap} y={HOME_BENCH_Y} />
 
       {view && rally && (
         <g pointerEvents="none">

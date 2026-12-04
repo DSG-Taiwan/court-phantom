@@ -25,9 +25,11 @@ button { font-family: inherit; font-size: 16px; min-height: 44px; }
 .cp-courtcol { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 6px; align-items: center; }
 .cp-sidecol { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
 @media (min-width: 900px) {
-  .cp-layout { flex-direction: row; align-items: flex-start; max-width: 1180px; gap: 18px; }
-  .cp-courtcol { flex: 0 1 auto; }
-  .cp-sidecol { flex: 1 1 420px; max-width: 480px; }
+  /* bench column + court + controls; the court column never shrinks, so the court keeps its exact
+     aspect and each bench stays level with its own half */
+  .cp-layout { flex-direction: row; align-items: flex-start; max-width: 1320px; gap: 18px; }
+  .cp-courtcol { flex: 0 0 auto; }
+  .cp-sidecol { flex: 1 1 380px; min-width: 340px; max-width: 480px; }
 }
 
 /* ── Court: flat and sharp. No 3D transform, no filter on text. Sized so names render >= 14 px. ── */
@@ -36,7 +38,7 @@ button { font-family: inherit; font-size: 16px; min-height: 44px; }
   width: min(100%, 580px);
   height: auto;
   max-height: calc(100dvh - 168px);
-  aspect-ratio: 340 / 552;
+  /* aspect ratio is set inline from the court's viewBox */
 }
 @media (max-width: 899px) {
   /* Portrait: keep the instruction and its button on screen without scrolling. */
@@ -45,6 +47,16 @@ button { font-family: inherit; font-size: 16px; min-height: 44px; }
 @media (min-width: 900px) {
   /* the court fills exactly what is left under the header and scoreboard, so both benches are on screen */
   .cp-court-svg { width: auto; height: calc(100dvh - 206px); max-height: none; min-height: 600px; }
+}
+
+/* ── Benches: a slim column left of the court on wide screens, a compact section below the controls on narrow ones ── */
+.cp-courtrow { display: flex; justify-content: center; width: 100%; }
+.cp-bench-col { position: relative; flex: 0 0 172px; width: 172px; margin-right: 10px; }
+.cp-bench { width: 100%; padding: 8px 10px; background: #0b1020; border: 1.5px solid #334155; border-radius: 12px; }
+.cp-bench-slot { display: flex; align-items: center; gap: 8px; height: 46px; }
+.cp-bench-section { padding: 10px 12px; background: #070a16; border: 1.5px solid #1e293b; border-radius: 12px; }
+@media (min-width: 900px) {
+  .cp-courtrow { justify-content: flex-start; align-items: stretch; }
 }
 
 /* ── Bench sheet: bottom sheet on narrow screens, docked right on landscape tablets ── */
