@@ -8,6 +8,8 @@
  *   commitHomeSwap(pid) — scratch→IDB→applyFromScratch (contract §Repeat-confirm)
  *   commitAwaySwap(pid, slot, outgoing) — in-memory only; spends their sub
  *   resetAwayForReplay() — resets away to base without touching home or IDB
+ *   restartDemo() — saves the original scenario to IDB, then resets both teams; throws (and
+ *                   changes nothing) if the save fails
  *
  * Contract invariants:
  *   - Previewing never mutates either MatchState or IDB.
@@ -19,6 +21,7 @@
 import { useState, useCallback, useEffect, useRef, useMemo } from "react";
 import { DualMatchState } from "../engine/dualMatch";
 import { confirmSwapCore } from "../engine/confirmSwapCore";
+import { restartDemoCore } from "../engine/restartDemo";
 import { persistConfirmSwap, loadPersistedMatch, persistSnapshot } from "../engine/db";
 import {
   HOME_SNAPSHOT, HOME_BENCH_CANDIDATES,
@@ -52,6 +55,8 @@ export interface DualMatchHook {
 
   /** Reset away to its base snapshot (replay). Home state unchanged. */
   resetAwayForReplay: () => void;
+  /** Save the original scenario, then reset both teams. Rejects, with nothing changed, if the save fails. */
+  restartDemo: () => Promise<void>;
 }
 
 // Bench candidate maps keyed by slot for quick lookup
@@ -181,7 +186,16 @@ export function useDualMatch(): DualMatchHook {
     setVersion((v) => v + 1);
   }, []);
 
+  // ---------------------------------------------------------------------------
+  // restartDemo — save first, then reset (a failed save leaves the match as it was)
+  // ---------------------------------------------------------------------------
+  const restartDemo = useCallback(async () => {
+    dualRef.current = await restartDemoCore();
+    setConfirmedHomeSwap(null);
+    setVersion((v) => v + 1);
+  }, []);
   return {
+    restartDemo,
     loadStatus,
     homeSnap,
     awaySnap,

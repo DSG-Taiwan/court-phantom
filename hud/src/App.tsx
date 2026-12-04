@@ -18,6 +18,7 @@ import { DualCourtSVG, type Preview } from "./components/DualCourtSVG";
 import { BenchColumn, BenchSection, type BenchGhost } from "./components/Benches";
 import { TeamBenchSheet, ConfirmSub, REASON_PLAIN, type BenchEntry } from "./components/BenchPanel";
 import { ConfirmToast } from "./components/ConfirmToast";
+import { RestartButton, RestartConfirm, RestartError } from "./components/RestartDemo";
 import { Scoreboard, ActionBar, ZoneGrid, MobMove, RallyCard, CompareList, type Act, type CompareRow } from "./components/GamePanels";
 import {
   AWAY_SNAPSHOT, HOME_PLAYER_NAMES, AWAY_PLAYER_NAMES, HOME_BENCH_CANDIDATES, AWAY_BENCH_CANDIDATES,
@@ -64,7 +65,7 @@ const zoneOf = (slot: Slot) => `slot${slot}` as ZoneKey;
 export default function App() {
   const rm = useReducedMotion();
   const wide = useMedia(WIDE);
-  const { loadStatus, homeSnap, awaySnap, confirmedHomeSwap, openBenchPanel, previewSwap, commitHomeSwap, commitAwaySwap, resetAwayForReplay } = useDualMatch();
+  const { loadStatus, homeSnap, awaySnap, confirmedHomeSwap, openBenchPanel, previewSwap, commitHomeSwap, commitAwaySwap, resetAwayForReplay, restartDemo } = useDualMatch();
 
   const [serving, setServing] = useState<Side>("away");
   const [zone, setZone] = useState<ZoneKey | null>(null);
@@ -78,6 +79,9 @@ export default function App() {
   const [runId, setRunId] = useState(0);
   const [doneRun, setDoneRun] = useState<number | null>(null);
   const [ranWith, setRanWith] = useState<{ pid: string | null } | null>(null);
+  const [restartAsk, setRestartAsk] = useState(false);
+  const [restarting, setRestarting] = useState(false);
+  const [restartFailed, setRestartFailed] = useState(false);
 
   // ── Lineups ───────────────────────────────────────────────────────────────
   const homeCommit = homeSnap.history.length > 14 ? homeSnap.history[14]! : null;   // the one new saved record
@@ -160,6 +164,23 @@ export default function App() {
     resetAwayForReplay(); setMobCommitted(false);
     setZone(z); setMode("plan"); setSheet(null); setRanWith(null);
   }, [resetAwayForReplay]);
+  /**
+   * Restart: the original scenario is saved first. Only when that save succeeds is the screen reset
+   * (Midnight Mob serving, no zone, no preview, no rally, no Mob sub). A failed save keeps the match.
+   */
+  const doRestart = useCallback(async () => {
+    setRestarting(true); setRestartFailed(false);
+    try {
+      await restartDemo();
+      setServing("away"); setZone(null); setMode("plan"); setSheet(null); setHomePick(null);
+      setMobOn(true); setMobCommitted(false); setCommitError(null); setRanWith(null); setDoneRun(null);
+      setRestartAsk(false);
+    } catch {
+      setRestartAsk(false); setRestartFailed(true);
+    } finally {
+      setRestarting(false);
+    }
+  }, [restartDemo]);
   const chooseServing = useCallback((s: Side) => {
     resetAwayForReplay(); setMobCommitted(false);
     setServing(s); setZone(null); setMode("plan"); setSheet(null); setRanWith(null);
@@ -290,8 +311,12 @@ export default function App() {
 
       <div className="cp-layout">
         <section className="cp-courtcol" aria-label="Court">
-          <Scoreboard score={score} serving={serving} popSide={rallyDone && plan ? plan.winner : null} reducedMotion={rm}
-            subs={{ home: { used: homeSnap.substitutionCount, cap: homeSnap.substitutionCap }, away: { used: awaySnap.substitutionCount, cap: awaySnap.substitutionCap } }} />
+          <div className="cp-scorerow">
+            <Scoreboard score={score} serving={serving} popSide={rallyDone && plan ? plan.winner : null} reducedMotion={rm}
+              subs={{ home: { used: homeSnap.substitutionCount, cap: homeSnap.substitutionCap }, away: { used: awaySnap.substitutionCount, cap: awaySnap.substitutionCap } }} />
+            <RestartButton onClick={() => { setRestartFailed(false); setRestartAsk(true); }} disabled={restarting || committing || loadStatus !== "ready"} />
+          </div>
+          {restartFailed && <RestartError busy={restarting} onRetry={doRestart} onDismiss={() => setRestartFailed(false)} />}
           <div className="cp-courtrow">
             {wide && <BenchColumn bench={bench} />}
             <DualCourtSVG
@@ -343,6 +368,7 @@ export default function App() {
         </>
       )}
 
+      {restartAsk && <RestartConfirm busy={restarting} onYes={doRestart} onCancel={() => setRestartAsk(false)} />}
       <ConfirmToast result={confirmedHomeSwap} playerName={homeCommit ? (HOME_PLAYER_NAMES[homeCommit.player_in] ?? "") : ""} reducedMotion={rm} />
     </div>
   );

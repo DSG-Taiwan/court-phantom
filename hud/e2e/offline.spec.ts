@@ -638,3 +638,118 @@ for (const vp of VIEWPORTS) {
     await browser.close();
   });
 }
+// --- I. Restart demo: confirm Passer A, restart, reload, and do it again (online and offline) ---
+async function confirmPasserA(page: Page) {
+  await zoneBtn(page, 4).click();
+  await page.getByTestId("preview-a-sub").click();
+  await sheet(page).getByTestId("subcard-p_A").getByTestId("preview-sub").click();
+  await sheet(page).getByTestId("subcard-p_A").getByTestId("confirm-sub").click();
+  await page.getByTestId("confirm-yes").click();
+  await expect(page.getByTestId("team-home")).toContainText("No subs left");
+  await expect(cell(page, "Passer A, slot 4")).toHaveAttribute("data-mark", "committed");
+}
+/** The original scenario on screen: one Home sub, Casey OUT back, Mob serving, nothing pending. */
+async function expectFreshDemo(page: Page) {
+  await expect(page.getByTestId("team-home")).toContainText("1 sub left");
+  await expect(page.getByTestId("team-away")).toContainText("4 subs left");
+  await expect(page.getByTestId("team-away")).toContainText("Serving");
+  await expect(page.getByRole("button", { name: "Midnight Mob serves" })).toHaveAttribute("aria-pressed", "true");
+  await expect(cell(page, "Casey OUT, slot 4")).toHaveCount(1);
+  await expect(page.locator("[data-mark=committed], [data-mark=preview], [data-mark=target]")).toHaveCount(0);
+  await expect(instruction(page)).toHaveText("Choose where the serve will land.");
+  await expect(page.getByTestId("rally-card")).toHaveCount(0);
+  await expect(page.getByTestId("rally-running")).toHaveCount(0);
+  await expect(page.getByTestId("compare")).toHaveCount(0);
+  await expect(page.getByTestId("mob-move")).toHaveCount(0);
+  await expect(page.getByTestId("court")).toHaveAttribute("data-rally-stage", "idle");
+  await expect(page.getByTestId("bench-slot-away-1")).toHaveAttribute("data-state", "ready");     // no Mob swap
+  await expect(page.getByTestId("bench-slot-home-0")).toHaveAttribute("data-player", "p_A");
+}
+async function restart(page: Page) {
+  await page.getByTestId("restart-demo").click();
+  await expect(page.getByTestId("restart-ask-text")).toHaveText("Restart this demo? Your current lineup and rally will be reset.");
+  await page.getByTestId("restart-yes").click();
+  await expect(page.getByTestId("restart-ask")).toHaveCount(0);
+}
+
+for (const vp of VIEWPORTS) for (const offline of vp.touch ? [false, true] : [false]) {
+  test(`[${vp.name}] restart demo${offline ? " offline, after the app is cached" : ""}: confirm Passer A, restart, reload, confirm Passer A again`, async () => {
+    const { browser, page, ctx } = await open(vp);
+    await swControlled(page);
+    const original = await readIDB(page);
+    expect(original.count).toBe(14);
+    if (offline) { await page.waitForTimeout(400); await ctx.setOffline(true); }
+
+    // always visible, beside the scoreboard
+    const geo = await page.evaluate(() => {
+      const b = document.querySelector("[data-testid=restart-demo]")!.getBoundingClientRect();
+      const s = document.querySelector("[data-testid=scoreboard]")!.getBoundingClientRect();
+      return { left: b.left, right: b.right, top: b.top, bottom: b.bottom, sRight: s.right, sTop: s.top, sBottom: s.bottom, vw: innerWidth };
+    });
+    expect(geo.left, "right of the scoreboard").toBeGreaterThanOrEqual(geo.sRight);
+    expect(geo.top).toBeGreaterThanOrEqual(geo.sTop - 1);
+    expect(geo.bottom).toBeLessThanOrEqual(geo.sBottom + 1);
+    expect(geo.right).toBeLessThanOrEqual(geo.vw);
+
+    // a used-up match: Passer A confirmed, then a rally with the Mob's own sub
+    await confirmPasserA(page);
+    await page.getByTestId("run-rally").click();
+    await waitDone(page);
+    await expect(page.getByTestId("restart-demo")).toBeVisible();
+    await shot(page, vp, `30-before-restart${offline ? "-offline" : ""}`);
+
+    // Cancel changes nothing
+    await page.getByTestId("restart-demo").click();
+    await page.getByTestId("restart-cancel").click();
+    await expect(page.getByTestId("team-home")).toContainText("No subs left");
+    await expect(page.getByTestId("rally-card")).toBeVisible();
+
+    await restart(page);
+    await expectFreshDemo(page);
+    expect(await readIDB(page), "original scenario saved").toEqual(original);
+    await shot(page, vp, `31-after-restart${offline ? "-offline" : ""}`);
+
+    // reload (from the service worker when offline): still the original scenario
+    await page.goto(BASE, { waitUntil: offline ? "domcontentloaded" : "networkidle" });
+    await expect(page.getByTestId("court")).toBeVisible({ timeout: 10000 });
+    await expectFreshDemo(page);
+    expect(await readIDB(page)).toEqual(original);
+
+    // and Passer A can be confirmed again
+    await confirmPasserA(page);
+    const again = await readIDB(page);
+    expect(again.count).toBe(15);
+    expect(again.history).toHaveLength(15);
+    expect(again.lineup[4]).toBe("p_A");
+    await browser.close();
+  });
+}
+
+for (const vp of TABLETS) {
+  test(`[${vp.name}] restart demo: if the save fails, the match is kept and a retry message is shown`, async () => {
+    const { browser, page } = await open(vp);
+    await confirmPasserA(page);
+    const committed = await readIDB(page);
+    await page.evaluate(() => {
+      const w = window as unknown as { __put: typeof IDBObjectStore.prototype.put };
+      w.__put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function () { throw new DOMException("disk full", "QuotaExceededError"); };
+    });
+    await restart(page);
+    await expect(page.getByTestId("restart-error")).toContainText("Couldn't save the restart. Your current match is unchanged.");
+    await expect(page.getByTestId("restart-retry")).toHaveText("Try again");
+    await expect(page.getByTestId("team-home")).toContainText("No subs left");
+    await expect(cell(page, "Passer A, slot 4")).toHaveAttribute("data-mark", "committed");
+    await expect(page.getByTestId("mob-move")).toBeVisible();            // the zone and plan are kept too
+    expect(await readIDB(page)).toEqual(committed);
+    await shot(page, vp, "32-restart-save-failed");
+
+    // the save works again: Try again restores the original scenario
+    await page.evaluate(() => { IDBObjectStore.prototype.put = (window as unknown as { __put: typeof IDBObjectStore.prototype.put }).__put; });
+    await page.getByTestId("restart-retry").click();
+    await expect(page.getByTestId("restart-error")).toHaveCount(0);
+    await expectFreshDemo(page);
+    expect((await readIDB(page)).count).toBe(14);
+    await browser.close();
+  });
+}
