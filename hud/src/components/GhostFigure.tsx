@@ -50,9 +50,10 @@ export const GhostFigure: React.FC<GhostFigureProps> = ({
   const edge =
     tone === "targeted" ? "#ef4444" : tone === "confirmed" ? "#22c55e" :
     tone === "server" ? "#facc15" : tone === "preview" ? "#818cf8" : c.edge;
-  const opacity = tone === "dim" ? 0.45 : tone === "preview" ? 0.62 : 0.94;
+  const opacity = tone === "dim" ? 0.45 : tone === "preview" ? 0.85 : 0.94;
   const arms = ARMS[pose];
-  const glow = tone === "targeted" ? "url(#ghost-glow-red)" : tone === "preview" ? "url(#ghost-glow-violet)" : undefined;
+  // No filters: blur and glow soften everything around them, including nearby text.
+  const glow: string | undefined = undefined;
 
   return (
     <g transform={`translate(${(x + shake).toFixed(2)} ${(y + lift).toFixed(2)}) scale(${scale})`} pointerEvents="none">

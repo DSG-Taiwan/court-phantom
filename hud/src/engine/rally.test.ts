@@ -87,9 +87,26 @@ describe("what each lane teaches (fixed seeds, same dice for every scenario)", (
     expect(withA).toBeGreaterThan(base + 0.15);
     for (const z of ZONE_KEYS) expect(winChance({ serving: "away", zone: z, home: H, away: A, seed: "x" }, "home") + winChance({ serving: "away", zone: z, home: H, away: A, seed: "x" }, "away")).toBeCloseTo(1, 5);
   });
-  it("different lanes have different receivers and different odds", () => {
-    const odds = ZONE_KEYS.map((z) => winChance({ serving: "away", zone: z, home: H, away: A, seed: "x" }, "home"));
-    expect(new Set(odds.map((o) => o.toFixed(2))).size).toBe(3);
+  it("six zones, six different receivers, and the odds differ across zones", () => {
+    expect(ZONE_KEYS).toHaveLength(6);
+    for (const s of ["away", "home"] as const) {
+      const recv = s === "away" ? H : A;
+      expect(new Set(ZONE_KEYS.map((z) => recv[Number(z.slice(4)) as 1]))).toHaveProperty("size", 6);
+      const odds = ZONE_KEYS.map((z) => winChance({ serving: s, zone: z, home: H, away: A, seed: "x" }, "home"));
+      expect(new Set(odds.map((o) => o.toFixed(2))).size).toBeGreaterThanOrEqual(4);
+    }
+  });
+  it("seeds are honest: a sub wins on the seed only where it really raises our chance", () => {
+    for (const s of ["away", "home"] as const) for (const z of ZONE_KEYS) {
+      const mob = (h: Lineup) => { const p = chooseMobSub(s, z, h, "x"); return p ? applySwap(A, p.slot, p.pid) : A; };
+      const ch = (h: Lineup) => winChance({ serving: s, zone: z, home: h, away: mob(h), seed: "x" }, "home");
+      const subs = [applySwap(H, 4, "p_A"), applySwap(H, 2, "p_B")];
+      const best = subs.sort((a, b) => ch(b) - ch(a))[0]!;
+      const helps = ch(best) > ch(H) + 0.03;
+      const subWins = won(s, z, best, mob(best));
+      if (helps) { expect(subWins, `${s} ${z}: helpful sub wins`).toBe(true); expect(won(s, z, H, mob(H)), `${s} ${z}: hold loses`).toBe(false); }
+      else expect(subWins, `${s} ${z}: unhelpful sub must not win`).toBe(false);
+    }
   });
 });
 
@@ -127,7 +144,7 @@ describe("sub cards lead with what changes next rally, then what you give up", (
   it("Passer A on a lane he does not cover, or when we serve, says there is no change and why", () => {
     const off = describeSub(setup("away", "slot5"), "home", 4, "p_A", 0);
     expect(off.helps).toBe(false);
-    expect(off.nextRally).toMatch(/No change this rally.*slot 5.*slot 4/);
+    expect(off.nextRally).toMatch(/No change this rally.*zone 5.*zone 4/);
     const serving = describeSub(setup("home", "slot4"), "home", 4, "p_A", 0);
     expect(serving.nextRally).toMatch(/only helps when you receive/);
   });

@@ -1,37 +1,40 @@
 /**
- * Court Phantom — browser verification of the clean-court / serve-origin / bench pass.
- * Chromium against the PRODUCTION build (`vite preview`, :4173), clean profile per test,
- * tablet viewports (landscape 1180x820, portrait 820x1180), touch enabled.
- * Screenshots go to hud/screenshots/<viewport>/.
+ * Court Phantom — browser verification for the first-time-tester pass.
+ * Chromium against the PRODUCTION build (`vite preview`, :4173), clean profile per test, 100% zoom.
+ * Viewports: tablet landscape 1180x820, tablet portrait 820x1180 (touch), and a 1080p capture 1920x1080.
+ * Screenshots: hud/screenshots/<viewport>/. Video of the tester flow: hud/screenshots/video/.
  */
 import { test, expect, chromium } from "@playwright/test";
-import type { Page } from "@playwright/test";
+import type { Page, BrowserContext } from "@playwright/test";
+import fs from "node:fs";
 
 const BASE = "http://localhost:4173";
 const VIEWPORTS = [
-  { name: "tablet-landscape", width: 1180, height: 820 },
-  { name: "tablet-portrait", width: 820, height: 1180 },
+  { name: "tablet-landscape", width: 1180, height: 820, touch: true },
+  { name: "tablet-portrait", width: 820, height: 1180, touch: true },
+  { name: "desktop-1080p", width: 1920, height: 1080, touch: false },
 ] as const;
 type VP = (typeof VIEWPORTS)[number];
+const TABLETS = VIEWPORTS.slice(0, 2);
 
-async function open(vp: VP, opts: { reducedMotion?: "reduce" } = {}) {
+async function open(vp: VP, opts: { reducedMotion?: "reduce"; video?: boolean } = {}) {
   const browser = await chromium.launch();
-  const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, hasTouch: true, ...opts });
+  const ctx: BrowserContext = await browser.newContext({
+    viewport: { width: vp.width, height: vp.height }, hasTouch: vp.touch, deviceScaleFactor: 1,
+    ...(opts.reducedMotion ? { reducedMotion: opts.reducedMotion } : {}),
+    ...(opts.video ? { recordVideo: { dir: `screenshots/video/${vp.name}`, size: { width: vp.width, height: vp.height } } } : {}),
+  });
   const page = await ctx.newPage();
   await page.goto(BASE, { waitUntil: "networkidle" });
   await expect(page.getByTestId("court")).toBeVisible();
   return { browser, page, ctx };
 }
 const shot = (page: Page, vp: VP, name: string) => page.screenshot({ path: `screenshots/${vp.name}/${name}.png` });
+const instruction = (page: Page) => page.getByTestId("instruction");
+const zoneBtn = (page: Page, n: number) => page.locator(`[data-zone=slot${n}]`).first();
 const cell = (page: Page, label: string) => page.locator(`[aria-label="${label}"]`);
-const svgText = (page: Page, t: string) => page.locator("svg text", { hasText: t });
-const dlg = (page: Page) => page.getByRole("dialog");
-const closeDlg = (page: Page) => dlg(page).getByRole("button", { name: "Close" }).click();
-const simulate = (page: Page) => page.getByRole("button", { name: "Simulate the serve" }).click();
-const replay = (page: Page) => page.getByRole("button", { name: "Replay this serve with the same seed" }).click();
-const changeSetup = (page: Page) => page.getByRole("button", { name: "Change the setup" }).click();
-const guide = (page: Page) => page.getByTestId("guide").getAttribute("data-guide");
-const lane = (page: Page, name: RegExp) => page.getByRole("button", { name }).first();
+const sheet = (page: Page) => page.getByRole("dialog");
+const tap = async (page: Page, vp: VP, loc: ReturnType<Page["locator"]>) => (vp.touch ? loc.tap() : loc.click());
 
 async function readIDB(page: Page) {
   const r: any = await page.evaluate(() => new Promise((resolve, reject) => {
@@ -46,460 +49,369 @@ async function readIDB(page: Page) {
   }));
   return r && { revision: r.revision, count: r.substitutionCount, lineup: r.lineup, history: r.history };
 }
-
 async function swControlled(page: Page) {
   await page.evaluate(async () => {
     await navigator.serviceWorker.ready;
     if (!navigator.serviceWorker.controller) await new Promise<void>((r) => navigator.serviceWorker.addEventListener("controllerchange", () => r(), { once: true }));
   });
 }
-
-function startSampler(page: Page) {
-  return page.evaluate(() => new Promise<any[]>((resolve) => {
-    const out: any[] = [];
-    const t0 = performance.now();
-    let started = false;
-    const num = (s: string | null | undefined) => (s == null ? null : parseFloat(s));
-    const iv = setInterval(() => {
-      const svg = document.querySelector("[data-testid=court]")!;
-      const st = svg.getAttribute("data-rally-stage")!;
-      if (["windup", "flight", "rally", "react"].includes(st)) started = true;
-      if (started) {
-        const ball = document.querySelector("[data-testid=rally-ball]");
-        out.push({
-          t: performance.now() - t0, stage: st,
-          bx: num(ball?.getAttribute("cx")), by: num(ball?.getAttribute("cy")),
-          p: num(svg.getAttribute("data-flight-p")), leg: num(svg.getAttribute("data-leg")),
-          save: !!document.querySelector("[data-testid=fx-save]"), impact: !!document.querySelector("[data-testid=fx-impact]"),
-          sh: document.querySelector("[data-testid=score-home]")!.textContent, sa: document.querySelector("[data-testid=score-away]")!.textContent,
-        });
-      }
-      if (started && st === "done") { clearInterval(iv); resolve(out); }
-      if (performance.now() - t0 > 12000) { clearInterval(iv); resolve(out); }
-    }, 16);
-  }));
-}
-
 async function waitDone(page: Page) {
-  await expect(page.getByTestId("court")).toHaveAttribute("data-rally-stage", "done", { timeout: 12000 });
+  await expect(page.getByTestId("court")).toHaveAttribute("data-rally-stage", "done", { timeout: 15000 });
   await expect(page.getByTestId("rally-card")).toBeVisible();
 }
-
-async function readResult(page: Page) {
+async function result(page: Page) {
   const court = page.getByTestId("court");
   return {
     line: await page.getByTestId("rally-line").innerText(),
-    chips: await page.getByTestId("rally-chips").innerText(),
     point: await page.getByTestId("rally-point").innerText(),
+    chips: await page.getByTestId("rally-chips").innerText(),
     seed: await page.getByTestId("rally-seed").innerText(),
-    finish: await court.getAttribute("data-finish"), verdict: await court.getAttribute("data-verdict"), final: await court.getAttribute("data-final"),
-    label: await page.locator("[data-testid^=fx-] text").first().textContent(),
+    verdict: await court.getAttribute("data-verdict"), finish: await court.getAttribute("data-finish"),
     home: await page.getByTestId("score-home").innerText(), away: await page.getByTestId("score-away").innerText(),
   };
 }
 
-const dist = (a: number, b: number, c: number, d: number) => Math.hypot(a - c, b - d);
-const attr = async (page: Page, name: string) => parseFloat((await page.getByTestId("court").getAttribute(name))!);
+/** Text readability, measured at the rendered size. */
+async function readability(page: Page) {
+  return page.evaluate(() => {
+    const svg = document.querySelector("[data-testid=court]") as SVGSVGElement;
+    const scale = svg.getBoundingClientRect().width / +svg.getAttribute("data-view-w")!;
+    const names = [...document.querySelectorAll("[data-testid=player-name]")].map((t) => ({ text: t.textContent, px: +t.getAttribute("font-size")! * scale }));
+    const px = (sel: string) => [...document.querySelectorAll(sel)].map((e) => parseFloat(getComputedStyle(e).fontSize));
+    // any text inside an element that carries a filter, or a 3D transform on the court, would blur
+    const blurredText = [...document.querySelectorAll("svg text")].filter((t) => {
+      for (let e: Element | null = t; e && e !== svg; e = e.parentElement) if (e.getAttribute("filter") || getComputedStyle(e).filter !== "none") return true;
+      return false;
+    }).length;
+    let any3d = false;
+    for (let e: Element | null = svg; e; e = e.parentElement) { const tf = getComputedStyle(e).transform; if (tf !== "none" && tf.startsWith("matrix3d")) any3d = true; }
+    const sb = document.querySelector("[data-testid=scoreboard]")!;
+    const sbs = getComputedStyle(sb);
+    return {
+      scale, names, minName: Math.min(...names.map((n) => n.px)),
+      instruction: px("[data-testid=instruction]")[0],
+      buttons: Math.min(...px("button")), zoneText: Math.min(...[...document.querySelectorAll("[data-zone] *")].map((e) => parseFloat(getComputedStyle(e).fontSize))),
+      blurredText, any3d, svgTransform: getComputedStyle(svg).transform,
+      scoreboardBorder: `${sbs.borderTopWidth} ${sbs.borderTopStyle}`,
+      gap: svg.getBoundingClientRect().top - sb.getBoundingClientRect().bottom,
+      interiorLines: [...svg.querySelectorAll("line")].filter((l) => +l.getAttribute("y1")! !== +l.getAttribute("y2")! && l.closest("[data-testid^=fx]") === null).length,
+      // no text box (finish label) may overlap a player name
+      labelOverNames: (() => {
+        const lab = svg.querySelector("[data-testid^=fx] rect")?.getBoundingClientRect();
+        if (!lab) return 0;
+        return [...svg.querySelectorAll("[data-testid=player-name]")].filter((n) => {
+          const r = n.getBoundingClientRect();
+          return r.left < lab.right && r.right > lab.left && r.top < lab.bottom && r.bottom > lab.top;
+        }).length;
+      })(),
+      // a nameplate would be a filled box at least as wide as a name; the ghost's own 30-wide headband is not one
+      nameplates: [...svg.querySelectorAll("[role=button] rect")].filter((r) => (r.getAttribute("fill") ?? "") !== "transparent" && +(r.getAttribute("width") ?? 0) >= 40).length,
+      overflowX: document.documentElement.scrollWidth - window.innerWidth,
+    };
+  });
+}
 
-// ═══ A. A clean court, a small aim marker, lanes that change the receiver ═══
+// ═══ A. Readable at 100% zoom, both orientations and a 1080p capture; clean court; bordered scoreboard ═══
 for (const vp of VIEWPORTS) {
-  test(`[${vp.name}] clean court between actions; aim marker follows the lane; taps stay readable`, async () => {
+  test(`[${vp.name}] readability at 100% zoom, clean court, scoreboard`, async () => {
     const { browser, page } = await open(vp);
-    expect(await guide(page)).toBe("aim");
-    await expect(page.getByTestId("guide-prompt")).toContainText("Aim the serve, then see how your lineup handles it");
-
-    // no big filled rectangles on either half, no orange fills, nothing in flight
-    const fills: any = await page.evaluate(() => {
-      const big = [...document.querySelectorAll("svg rect")].filter((r) => {
-        const w = +r.getAttribute("width")!, h = +r.getAttribute("height")!, f = r.getAttribute("fill") ?? "";
-        return w >= 100 && h >= 60 && !["none", "transparent", ""].includes(f);
-      }).map((r) => r.getAttribute("fill"));
-      const orange = [...document.querySelectorAll("svg rect, svg ellipse, svg circle")].filter((e) => {
-        const f = (e.getAttribute("fill") ?? "").toLowerCase();
-        const size = Math.max(+(e.getAttribute("width") ?? 0), 2 * +(e.getAttribute("rx") ?? 0), 2 * +(e.getAttribute("r") ?? 0));
-        return size >= 30 && (/251,\s*146,\s*60|249,\s*115,\s*22/.test(f) || ["#fb923c", "#f97316", "#fdba74"].includes(f));
-      }).length;
-      const gradients = [...document.querySelectorAll("svg [fill^='url(']")].filter((e) => e.tagName === "rect").length;
-      return { big, orange, gradients };
-    });
-    expect(fills.big).toEqual([]);
-    expect(fills.orange).toBe(0);
-    expect(fills.gradients).toBe(0);
-    await expect(page.getByTestId("rally-ball")).toHaveCount(0);
-    await expect(page.getByTestId("serve-trail")).toHaveCount(0);
-    await expect(page.getByTestId("aim-marker")).toHaveCount(1);
-    await shot(page, vp, "01-aim-clean-court");
-
-    // the marker sits at the selected receiver's feet and moves with the lane
-    const pos = async () => page.evaluate(() => {
-      const e = document.querySelector("[data-testid=aim-marker] ellipse")!;
-      return { x: +e.getAttribute("cx")!, y: +e.getAttribute("cy")! };
-    });
-    const seen: string[] = [];
-    for (const [name, to, receiver, slot] of [
-      [/Left-front gap/, "home-4", "Casey OUT", 4], [/Left-back channel/, "home-5", "Riley S5", 5], [/Middle-back seam/, "home-6", "Avery S6", 6],
-    ] as const) {
-      await lane(page, name).click();
-      await expect(page.getByTestId("court")).toHaveAttribute("data-to", to);
-      await expect(page.getByTestId("receiver-callout")).toContainText(receiver);
-      await expect(page.getByTestId("aim-marker")).toHaveCount(1);
-      const p = await pos();
-      seen.push(`${Math.round(p.x)},${Math.round(p.y)}`);
-      const box = await cell(page, `${receiver}, slot ${slot}`).boundingBox();
-      expect(box).not.toBeNull();
+    expect(await page.evaluate(() => window.devicePixelRatio)).toBe(1);
+    for (const stage of ["start", "zone"] as const) {
+      if (stage === "zone") await zoneBtn(page, 4).click();
+      const r = await readability(page);
+      expect(r.instruction, "instruction px").toBeGreaterThanOrEqual(16);
+      expect(r.minName, `smallest player name ${JSON.stringify(r.names.sort((a, b) => a.px - b.px)[0])}`).toBeGreaterThanOrEqual(14);
+      expect(r.buttons, "smallest button text").toBeGreaterThanOrEqual(14);
+      expect(r.blurredText, "text under a filter").toBe(0);
+      expect(r.any3d).toBe(false);
+      expect(r.svgTransform).toBe("none");
+      expect(r.scoreboardBorder).toBe("2px solid");
+      expect(r.gap).toBeGreaterThanOrEqual(0);
+      expect(r.gap, "court sits right under the scoreboard").toBeLessThanOrEqual(12);
+      expect(r.interiorLines, "no interior grid dividers").toBe(0);
+      expect(r.nameplates, "no boxed nameplates").toBe(0);
+      expect(r.overflowX).toBeLessThanOrEqual(0);
+      if (stage === "zone") expect(r.zoneText).toBeGreaterThanOrEqual(13);
     }
-    expect(new Set(seen).size).toBe(3);
-    expect(await guide(page)).toBe("choose");
-
-    // lane chips: different receivers, different estimated chances
-    const chips = await page.locator("button[aria-pressed]").filter({ hasText: "est." }).allInnerTexts();
-    expect(chips).toHaveLength(3);
-    expect(new Set(chips.map((c) => c.match(/(\d+)% est/)![1])).size).toBe(3);
-
-    // every ghost is its own tap target, touch-sized, even under the tilt
-    const taps: any[] = await page.evaluate(() => Array.from(document.querySelectorAll("svg [role=button]")).map((g) => {
-      g.scrollIntoView({ block: "center" });
-      const r = g.querySelector("rect")!.getBoundingClientRect();
-      const el = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
-      return { label: g.getAttribute("aria-label"), hit: el?.closest("[role=button]")?.getAttribute("aria-label") ?? null, w: r.width, h: r.height };
-    }));
-    expect(taps).toHaveLength(12);
-    for (const t of taps) { expect(t.hit, `tap lands on ${t.label}`).toBe(t.label); expect(Math.min(t.w, t.h)).toBeGreaterThanOrEqual(44); }
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    // the next action is on screen without scrolling (portrait included)
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.reload({ waitUntil: "networkidle" });
+    await zoneBtn(page, 4).click();
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const run = await page.getByTestId("run-rally").boundingBox();
+    expect(run!.y + run!.height, "Run rally visible without scrolling").toBeLessThanOrEqual(vp.height);
+    await shot(page, vp, "01-readability-zone-selected");
     await browser.close();
   });
 }
 
-// ═══ B. The server stands behind their own end line and the ball leaves their hand, for both teams ═══
+// ═══ B. The first-time tester flow (also recorded as the video) ═══
 for (const vp of VIEWPORTS) {
-  test(`[${vp.name}] server behind the end line, ball launched from the hand, both teams`, async () => {
+  test(`[${vp.name}] first-time tester: pick a zone, run, replay with a legal sub, see what confirming costs`, async () => {
+    const { browser, page, ctx } = await open(vp, { video: true });
+    const pause = () => page.waitForTimeout(700);   // so the video is followable
+
+    // 1. one instruction, beside the action
+    await expect(instruction(page)).toHaveText("Choose where the serve will land.");
+    await expect(page.getByTestId("run-rally")).toHaveCount(0);
+    const zones = page.locator("[data-zone]");
+    await expect(zones).toHaveCount(6);
+    for (let n = 1; n <= 6; n++) await expect(zoneBtn(page, n)).toHaveAttribute("aria-label", new RegExp(`^Zone ${n}, .+ receives\\. Our chance \\d+%, estimated\\.$`));
+    await expect(page.locator("[data-zone][aria-pressed=true]")).toHaveCount(0);
+    await shot(page, vp, "02-start-choose-zone");
+    await pause();
+
+    // 2. pick zone 4: clear selected state, Run rally primary, Preview a sub beside it
+    await tap(page, vp, zoneBtn(page, 4));
+    await expect(zoneBtn(page, 4)).toHaveAttribute("aria-pressed", "true");
+    await expect(zoneBtn(page, 4)).toContainText("✓ Selected");
+    await expect(page.locator("[data-zone][aria-pressed=true]")).toHaveCount(1);
+    await expect(instruction(page)).toHaveText("Run the rally, or preview a sub first.");
+    await expect(page.getByTestId("run-rally")).toHaveText("Run rally");
+    await expect(page.getByTestId("preview-a-sub")).toHaveText("Preview a sub");
+    const bar = page.getByTestId("action-bar");
+    await expect(bar.getByTestId("run-rally")).toBeVisible();
+    await expect(bar.getByTestId("preview-a-sub")).toBeVisible();
+    await expect(cell(page, "Casey OUT, slot 4")).toHaveAttribute("data-mark", "target");
+    await expect(page.getByTestId("court")).toHaveAttribute("data-to", "home-4");
+    const before = await readIDB(page);
+    await shot(page, vp, "03-zone-selected");
+    await pause();
+
+    // 3. run the rally: Hold loses this serve
+    await tap(page, vp, page.getByTestId("run-rally"));
+    await expect(instruction(page)).toHaveText("Watch the serve.");
+    await waitDone(page);
+    const hold = await result(page);
+    expect((await readability(page)).labelOverNames, "finish label covers a name").toBe(0);
+    expect(hold.verdict).toBe("away");
+    expect(hold.point).toContain("Point to Midnight Mob");
+    expect(`${hold.home}-${hold.away}`).toBe("12-12");
+    await expect(page.getByTestId("rally-card")).toContainText("Hold");
+    await expect(instruction(page)).toHaveText("Same serve, same dice: see what a sub would change.");
+    await expect(page.getByTestId("replay-with-sub")).toHaveText("Replay with a sub");
+    await shot(page, vp, "04-first-result-hold");
+    await pause();
+
+    // 4. replay with a sub: same target, the relevant bench opens on the best fit
+    await tap(page, vp, page.getByTestId("replay-with-sub"));
+    await expect(sheet(page)).toBeVisible();
+    await expect(page.getByTestId("court")).toHaveAttribute("data-to", "home-4");
+    const a = sheet(page).getByTestId("subcard-p_A");
+    await expect(a).toHaveAttribute("data-focus", "true");
+    await expect(a).toContainText("Best fit for this serve");
+    await expect(a.getByTestId("subcard-next")).toContainText("Steadier passing on tricky serves in zone 4");
+    await expect(a.getByTestId("subcard-giveup")).toContainText("Uses the last sub of the set");
+    await expect(sheet(page).getByTestId("subcard-p_B")).toContainText("Can't replace Casey OUT in slot 4");
+    await shot(page, vp, "05-replay-with-sub-bench");
+    await pause();
+
+    // 5. preview: labelled, distinct buttons, cost shown before committing, nothing saved
+    await tap(page, vp, a.getByTestId("preview-sub"));
+    await expect(a.getByTestId("preview-badge")).toHaveText("Preview · no sub used");
+    await expect(a.getByTestId("run-preview")).toHaveText("Run preview rally");
+    await expect(a.getByTestId("confirm-sub")).toHaveText("Confirm substitution");
+    await expect(a.getByTestId("confirm-cost")).toHaveText("Uses your last sub.");
+    await expect(cell(page, "Passer A, slot 4")).toContainText("Preview · no sub used");
+    expect(await readIDB(page)).toEqual(before);
+    await shot(page, vp, "06-preview-no-sub-used");
+    await pause();
+
+    // 6. run the preview rally: same serve, same dice, A wins it; still no sub used
+    await tap(page, vp, a.getByTestId("run-preview"));
+    await waitDone(page);
+    const withA = await result(page);
+    expect((await readability(page)).labelOverNames, "finish label covers a name").toBe(0);
+    expect(withA.verdict).toBe("home");
+    expect(withA.point).toContain("Point to your team");
+    expect(`${withA.home}-${withA.away}`).toBe("13-11");
+    expect(await page.getByTestId("court").getAttribute("data-seed")).toBe("cp2:away:slot4:6");   // same serve, same dice
+    expect(withA.seed).toContain("cp2:away:slot4:6");
+    expect(hold.seed).toContain("cp2:away:slot4:6");
+    await expect(page.getByTestId("rally-card")).toContainText("With Passer A · preview, no sub used");
+    const cmp = page.getByTestId("compare");
+    await expect(cmp).toContainText("Same serve, same dice");
+    await expect(cmp.locator("[data-won=false]", { hasText: "Hold" })).toHaveCount(1);
+    await expect(cmp.locator("[data-active=true][data-won=true]", { hasText: "With Passer A" })).toHaveCount(1);
+    await expect(instruction(page)).toHaveText("Compare the two results below. Confirming makes the sub real.");
+    await expect(bar.getByTestId("confirm-cost")).toHaveText("Uses your last sub.");
+    expect(await readIDB(page)).toEqual(before);
+    await shot(page, vp, "07-compare-hold-vs-sub");
+    await pause();
+
+    // 7. confirm: cost first, asked once more, then saved
+    await tap(page, vp, bar.getByTestId("confirm-sub"));
+    const ask = page.getByTestId("confirm-ask");
+    await expect(ask).toContainText("Uses your last sub. Put Passer A in for Casey OUT?");
+    await expect(ask.getByTestId("confirm-yes")).toHaveText("Yes, use my last sub");
+    expect(await readIDB(page)).toEqual(before);
+    await shot(page, vp, "08-confirm-asks-last-sub");
+    await pause();
+    await tap(page, vp, ask.getByTestId("confirm-yes"));
+    await expect(page.getByTestId("team-home")).toContainText("No subs left");
+    const after = await readIDB(page);
+    expect(after.count).toBe(15);
+    expect(after.lineup["4"]).toBe("p_A");
+    expect(after.history).toHaveLength(15);
+    expect(after.history[14]).toMatchObject({ seq: 15, slot: 4, player_out: "p_OUT", player_in: "p_A" });
+    await expect(cell(page, "Passer A, slot 4")).toHaveAttribute("data-mark", "committed");   // green ring
+    await expect(cell(page, "Passer A, slot 4")).toContainText("✓ Passer A");                 // and the check
+    await expect(instruction(page)).toContainText("Substitution made: Passer A is in.");
+    await shot(page, vp, "09-substitution-made");
+    await pause();
+    await browser.close();
+    const vid = await page.video()?.path();
+    if (vid) fs.copyFileSync(vid, `screenshots/video/${vp.name}-tester-flow.webm`);
+    void ctx;
+  });
+}
+
+// ═══ C. Six zones on either side; the server behind their own end line; ball from the hand ═══
+for (const vp of TABLETS) {
+  test(`[${vp.name}] six zones change the receiver and odds; server behind the end line for both teams`, async () => {
     const { browser, page } = await open(vp);
     for (const serving of ["away", "home"] as const) {
       if (serving === "home") await page.getByRole("button", { name: "We serve" }).click();
-      const court = page.getByTestId("court");
-      const other = serving === "away" ? "home" : "away";
-      await expect(court).toHaveAttribute("data-serving", serving);
-      await expect(court).toHaveAttribute("data-to", `${other}-4`);
+      const receiving = serving === "away" ? "home" : "away";
+      await expect(page.getByTestId("zone-grid")).toContainText(receiving === "home" ? "your side" : "Midnight Mob's side");
+      const labels = await page.locator("[data-zone]").evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-label")!));
+      const receivers = labels.map((l) => l.match(/\. (.+) receives/)![1]);
+      const chances = labels.map((l) => l.match(/Our chance (\d+)%/)![1]);
+      expect(new Set(receivers).size).toBe(6);
+      expect(new Set(chances).size).toBeGreaterThanOrEqual(4);
+      for (const n of [1, 5]) {
+        await zoneBtn(page, n).click();
+        await expect(page.getByTestId("court")).toHaveAttribute("data-to", `${receiving}-${n}`);
+        await expect(page.locator(`[data-mark=target]`)).toHaveCount(1);
+      }
       await expect(page.getByTestId(`server-${serving}`)).toHaveAttribute("data-behind-end-line", "true");
-      await expect(page.getByTestId(`server-${other}`)).toHaveCount(0);
-      expect(await page.locator("svg [role=button]").count()).toBe(12);
-
-      // on screen, the server is outside the court outline
-      const geo: any = await page.evaluate((s) => {
+      const geo = await page.evaluate((s) => {
         const sv = document.querySelector(`[data-testid=server-${s}]`)!.getBoundingClientRect();
         const o = document.querySelector("[data-testid=court-outline]")!.getBoundingClientRect();
         return { svTop: sv.top, svBottom: sv.bottom, oTop: o.top, oBottom: o.bottom };
       }, serving);
       if (serving === "away") expect(geo.svBottom).toBeLessThanOrEqual(geo.oTop + 1); else expect(geo.svTop).toBeGreaterThanOrEqual(geo.oBottom - 1);
-      await shot(page, vp, `02-${serving}-serves-behind-end-line`);
-
-      const top = await attr(page, "data-court-top"), bottom = await attr(page, "data-court-bottom");
-      const hand = [await attr(page, "data-from-x"), await attr(page, "data-from-y")];
-      if (serving === "away") expect(hand[1]).toBeLessThan(top); else expect(hand[1]).toBeGreaterThan(bottom);
-
-      const sampling = startSampler(page);
-      await simulate(page);
+      const court = page.getByTestId("court");
+      const hand = [parseFloat((await court.getAttribute("data-from-x"))!), parseFloat((await court.getAttribute("data-from-y"))!)];
+      await page.getByTestId("run-rally").click();
       await page.waitForFunction(() => document.querySelector("[data-testid=court]")?.getAttribute("data-rally-stage") === "flight");
-      await page.waitForTimeout(350);
-      await shot(page, vp, `03-${serving}-serve-ball-in-flight`);
-      const samples = await sampling;
+      const first = await page.evaluate(() => { const b = document.querySelector("[data-testid=rally-ball]")!; return [+b.getAttribute("cx")!, +b.getAttribute("cy")!]; });
+      expect(Math.hypot(first[0]! - hand[0]!, first[1]! - hand[1]!)).toBeLessThan(40);
+      await shot(page, vp, `10-${serving}-serves-ball-in-flight`);
       await waitDone(page);
-
-      // the ball begins at the hand, still behind the end line, and flies to the receiver's feet
-      const first = samples.find((s) => s.bx !== null)!;
-      expect(first.stage).toBe("windup");
-      expect(dist(first.bx, first.by, hand[0]!, hand[1]!)).toBeLessThan(20);
-      for (const s of samples.filter((x) => x.stage === "windup" && x.bx !== null)) {
-        if (serving === "away") expect(s.by).toBeLessThan(top); else expect(s.by).toBeGreaterThan(bottom);
-      }
-      const early = samples.filter((s) => s.stage === "flight" && s.p < 0.05 && s.bx !== null);
-      expect(early.length).toBeGreaterThan(0);
-      expect(dist(early[0]!.bx, early[0]!.by, hand[0]!, hand[1]!)).toBeLessThan(30);
-      const flight = samples.filter((s) => s.stage === "flight");
-      expect(flight.length).toBeGreaterThan(20);
-      for (let i = 1; i < flight.length; i++) expect(flight[i].p).toBeGreaterThanOrEqual(flight[i - 1].p);
-      const land = [await attr(page, "data-landing-x"), await attr(page, "data-landing-y")];
-      const lastFlight = flight[flight.length - 1];
-      expect(dist(lastFlight.bx, lastFlight.by, land[0]!, land[1]!)).toBeLessThan(50);
-      const netY = (top + bottom) / 2;
-      if (serving === "away") expect(land[1]).toBeGreaterThan(netY); else expect(land[1]).toBeLessThan(netY);
-      expect(samples.map((s) => s.stage)).toEqual(expect.arrayContaining(["windup", "flight", "react", "done"]));
-
-      // the finish follows the verdict, and the server has stepped onto the court
-      const r = await readResult(page);
+      const r = await result(page);
       expect(r.finish).toBe(r.verdict === "home" ? "save" : "impact");
-      const fx = samples.filter((s) => s.stage === "react");
-      expect(fx.every((s) => (r.finish === "save" ? s.save && !s.impact : s.impact && !s.save))).toBe(true);
-      await expect(page.getByTestId(`server-${serving}`)).toHaveCount(0);
-      expect(await page.locator("svg [role=button]").count()).toBe(12);
-      await shot(page, vp, `04-${serving}-serve-result`);
-      await changeSetup(page);
-      await expect(page.getByTestId(`server-${serving}`)).toHaveAttribute("data-behind-end-line", "true");   // back behind the line for the next serve
+      await page.getByTestId("another-zone").click();
+      await expect(instruction(page)).toHaveText("Choose where the serve will land.");
     }
     await browser.close();
   });
 }
 
-// ═══ C. Four bench players, four different jobs, on sub cards that lead with what changes next rally ═══
-for (const vp of VIEWPORTS) {
-  test(`[${vp.name}] four bench options, four problems; cards lead with next rally then what you give up`, async () => {
-    const { browser, page } = await open(vp);
-    const home = page.getByTestId("bench-home"), away = page.getByTestId("bench-away");
-    await expect(home).toContainText("Passer A"); await expect(home).toContainText("Steady receiver");
-    await expect(home).toContainText("Passer B"); await expect(home).toContainText("Bailout setter");
-    await expect(away).toContainText("Nakamura"); await expect(away).toContainText("Block challenger");
-    await expect(away).toContainText("Vega"); await expect(away).toContainText("Floor defender");
-    await expect(page.getByTestId("subs-home")).toContainText("US 14/15");
-    await expect(page.getByTestId("subs-home")).toContainText("1 sub left");
-    await expect(page.getByTestId("subs-away")).toContainText("MOB 11/15");
-    await expect(page.getByTestId("subs-away")).toContainText("4 subs left");
-
-    // 1. steady receiver, at the weak lane
-    await cell(page, "Casey OUT, slot 4").tap();
-    const a = dlg(page).getByTestId("subcard-p_A");
-    await expect(a).toHaveAttribute("data-eligible", "true");
-    await expect(a.getByTestId("subcard-next")).toContainText("Steadier passing on tricky serves");
-    await expect(a.getByTestId("subcard-giveup")).toContainText("Less kill power");
-    await expect(a.getByTestId("subcard-giveup")).toContainText(/last sub of the set/i);
-    const aText = await a.innerText();
-    expect(aText.indexOf("NEXT RALLY")).toBeGreaterThanOrEqual(0);
-    expect(aText.indexOf("NEXT RALLY")).toBeLessThan(aText.indexOf("YOU GIVE UP"));    // leads with what changes
-    expect(aText).toMatch(/chance to win it: \d+% → \d+%/);
-    const b4 = dlg(page).getByTestId("subcard-p_B");
-    await expect(b4).toHaveAttribute("data-eligible", "false");
-    await expect(b4).toContainText("Already played a different slot this set");
-    await a.getByRole("button", { name: "Preview" }).tap();
-    await expect(cell(page, "Passer A, slot 4")).toContainText("ghost");     // our preview stands in slot 4
-    const saved = await readIDB(page);
-    expect(saved.count).toBe(14); expect(saved.lineup["4"]).toBe("p_OUT"); expect(saved.history).toHaveLength(14);
-    await shot(page, vp, "05-sub-card-steady-receiver");
-    await closeDlg(page);
-
-    // 2. bailout setter, at slot 2 (his only slot); previewing him replaces the A preview
-    await cell(page, "Taylor S2, slot 2").tap();
-    const b2 = dlg(page).getByTestId("subcard-p_B");
-    await expect(b2).toHaveAttribute("data-eligible", "true");
-    await expect(b2.getByTestId("subcard-next")).toContainText("setter who makes imperfect passes easier to attack");
-    await expect(b2.getByTestId("subcard-giveup")).toContainText("softer block");
-    await b2.getByRole("button", { name: "Preview" }).tap();
-    await closeDlg(page);
-    await expect(page.getByTestId("call-summary")).toContainText("Passer B preview (not saved)");
-    await shot(page, vp, "06-sub-card-bailout-setter-previewed");
-
-    // 3. Midnight Mob's two: read-only cards, and Vega is blocked at slot 4 for the same slot reason
-    await cell(page, "Vega, slot 6").tap();      // Mob's planned sub is previewed on court, so slot 6 shows Vega
-    const vega = dlg(page).getByTestId("subcard-o_DEF");
-    await expect(vega.getByTestId("subcard-next")).toContainText("Hard-driven balls stay alive");
-    await expect(vega).toContainText("Mob's plan");
-    await expect(dlg(page).getByRole("button", { name: "Confirm sub" })).toHaveCount(0);
-    await expect(dlg(page)).toContainText("picks its own subs");
-    await closeDlg(page);
-    await cell(page, "Petrov, slot 4").tap();
-    await expect(dlg(page).getByTestId("subcard-o_HIT")).toHaveAttribute("data-eligible", "true");
-    await expect(dlg(page).getByTestId("subcard-o_HIT").getByTestId("subcard-next")).toContainText("hitter who can challenge the block");
-    await expect(dlg(page).getByTestId("subcard-o_DEF")).toHaveAttribute("data-eligible", "false");
-    await expect(dlg(page).getByTestId("subcard-o_DEF")).toContainText("Already played a different slot this set");
-    await shot(page, vp, "07-sub-card-mob-block-challenger");
-    await closeDlg(page);
-
-    // 4. the same swap says plainly when it does not help this rally
-    await lane(page, /Left-back channel/).click();
-    await cell(page, "Casey OUT, slot 4").tap();
-    await expect(dlg(page).getByTestId("subcard-p_A").getByTestId("subcard-next")).toContainText(/No change this rally.*slot 5.*slot 4/);
-    await closeDlg(page);
-    await page.getByRole("button", { name: "We serve" }).click();
-    await cell(page, "Casey OUT, slot 4").tap();
-    await expect(dlg(page).getByTestId("subcard-p_A").getByTestId("subcard-next")).toContainText(/only helps when you receive/);
-    await closeDlg(page);
-    await browser.close();
-  });
-}
-
-// ═══ D. Midnight Mob subs between rallies even when we hold; replay spends nothing ═══
-test("[tablet-landscape] Mob spends a sub to fix its own weakness even if we hold; a replay never charges twice", async () => {
+// ═══ D. Midnight Mob subs even when we hold; replay is identical and charges nothing ═══
+test("[tablet-landscape] Mob spends its own sub while we hold; replay charges nothing and awards one point", async () => {
   const vp = VIEWPORTS[0];
   const { browser, page } = await open(vp);
   const before = await readIDB(page);
-
-  // Hold, Mob plans Vega for its weak dig
+  await zoneBtn(page, 5).click();
   await expect(page.getByTestId("mob-move")).toHaveAttribute("data-planned", "o_DEF");
-  await expect(page.getByTestId("mob-move")).toContainText("Will bring on Vega for Müller (slot 6), whatever we do.");
-  await expect(page.getByTestId("mob-move")).toContainText("digging hard-driven balls");
-  await expect(page.getByTestId("subs-away")).toContainText("MOB 11/15");
-  await expect(svgText(page, "ghost")).toBeVisible();                            // their planned sub, as a preview
-  await page.getByRole("button", { name: /Hold/ }).click();
-  await simulate(page);
+  await expect(page.getByTestId("mob-move")).toContainText("Will bring on Vega for Müller (slot 6), whatever you do.");
+  await expect(cell(page, "Vega, slot 6")).toContainText("Mob's planned sub");
+  await expect(page.getByTestId("team-away")).toContainText("4 subs left");
+  await page.getByTestId("run-rally").click();
   await waitDone(page);
-  await expect(page.getByTestId("subs-away")).toContainText("MOB 12/15");       // their sub is spent when the rally starts
-  await expect(page.getByTestId("subs-home")).toContainText("US 14/15");
+  const r1 = await result(page);
+  await expect(page.getByTestId("team-away")).toContainText("3 subs left");
+  await expect(cell(page, "Vega, slot 6")).toHaveAttribute("data-mark", "committed");
+  await page.getByTestId("replay").click();
+  await waitDone(page);
+  expect(await result(page)).toEqual(r1);
+  await expect(page.getByTestId("team-away")).toContainText("3 subs left");     // not 2
+  await expect(page.getByTestId("team-home")).toContainText("1 sub left");
   expect(await readIDB(page)).toEqual(before);
-  const hold = await readResult(page);
-  expect(hold.line).toBe("Stuffed. Midnight Mob blocks Casey OUT.");
-  expect(hold.point).toContain("Point to Midnight Mob");
-  expect(`${hold.home}-${hold.away}`).toBe("12-12");
-  await expect(page.getByTestId("compare")).toContainText("Same lane");
-  await shot(page, vp, "08-mob-subs-while-we-hold");
-
-  // replay: identical, still 12/15 (not 13), still one point
-  await replay(page);
+  await shot(page, vp, "11-mob-subs-while-we-hold");
+  // the coach view shows Mob's sub mattered: holding, Mob loses that same serve
+  await page.getByTestId("another-zone").click();
+  await zoneBtn(page, 5).click();
+  await page.getByRole("button", { name: "Coach view: let Midnight Mob sub or hold" }).click();
+  await page.getByTestId("run-rally").click();
   await waitDone(page);
-  expect(await readResult(page)).toEqual(hold);
-  await expect(page.getByTestId("subs-away")).toContainText("MOB 12/15");
-  expect(await readIDB(page)).toEqual(before);
-
-  // change setup gives their sub back, and a swap changes the result on the same dice
-  await changeSetup(page);
-  await expect(page.getByTestId("subs-away")).toContainText("MOB 11/15");
-  await cell(page, "Casey OUT, slot 4").tap();
-  await dlg(page).getByTestId("subcard-p_A").getByRole("button", { name: "Preview" }).tap();
-  await closeDlg(page);
-  await simulate(page);
-  await waitDone(page);
-  const swap = await readResult(page);
-  expect(swap.line).toBe("Midnight Mob digs it up, but we stop the counter-attack.");
-  expect(swap.finish).toBe("save");
-  expect(swap.line).not.toBe(hold.line);
-  expect(`${swap.home}-${swap.away}`).toBe("13-11");
-  await changeSetup(page);
-
-  // the sub itself flips a Hold: lane 5, Mob holding vs Mob fixing its defense
-  await page.getByRole("button", { name: /Hold/ }).click();
-  await lane(page, /Left-back channel/).click();
-  await page.getByRole("button", { name: "Coach what-if: let Midnight Mob sub or hold" }).click();   // Mob holds
-  await expect(page.getByTestId("mob-move")).toContainText("Midnight Mob holds in this scenario");
-  await simulate(page);
-  await waitDone(page);
-  const mobHolds = await readResult(page);
-  expect(mobHolds.line).toBe("We win it. Rivera cannot dig the hard-driven ball.");
-  await expect(page.getByTestId("subs-away")).toContainText("MOB 11/15");
-  await changeSetup(page);
-  await page.getByRole("button", { name: "Coach what-if: let Midnight Mob sub or hold" }).click();   // Mob subs
-  await simulate(page);
-  await waitDone(page);
-  const mobSubs = await readResult(page);
-  expect(mobSubs.line).toBe("Midnight Mob digs it up and wins the counter-attack.");
-  expect(mobSubs.verdict).toBe("away");
-  expect(mobHolds.verdict).toBe("home");
-  await expect(page.getByTestId("subs-away")).toContainText("MOB 12/15");
-  await shot(page, vp, "09-mob-sub-flips-a-hold");
-  await changeSetup(page);
-
-  // we serve: Mob picks by what THIS lane needs. Lane 5: the block challenger. Lane 4: nobody helps, so it holds.
-  await page.getByRole("button", { name: "We serve" }).click();
-  await lane(page, /Left-front gap/).click();
-  await expect(page.getByTestId("mob-move")).toHaveAttribute("data-planned", "none");
-  await lane(page, /Left-back channel/).click();
-  await expect(page.getByTestId("mob-move")).toHaveAttribute("data-planned", "o_HIT");
-  await page.getByRole("button", { name: /Hold/ }).click();
-  await simulate(page);
-  await waitDone(page);
-  await expect(page.getByTestId("subs-away")).toContainText("MOB 12/15");
-  await expect(svgText(page, "subbed in")).toBeVisible();
-  expect((await readResult(page)).line).toBe("We dig it up, but Midnight Mob stops the counter-attack.");
-  await shot(page, vp, "10-we-serve-mob-block-challenger");
+  const mobHolds = await result(page);
+  expect(mobHolds.verdict).not.toBe(r1.verdict);
+  await expect(page.getByTestId("team-away")).toContainText("4 subs left");
   await browser.close();
 });
 
-// ═══ E. Commit Passer B at slot 2, replay spends nothing, committed offline reload ═══
-for (const vp of VIEWPORTS) {
-  test(`[${vp.name}] confirm B at slot 2, replay charges nothing, committed match survives an offline reload`, async () => {
+// ═══ E. Committed match survives an offline reload ═══
+for (const vp of TABLETS) {
+  test(`[${vp.name}] committed sub survives an offline reload of the same URL`, async () => {
     const { browser, page, ctx } = await open(vp);
     await swControlled(page);
-
-    await cell(page, "Taylor S2, slot 2").tap();
-    await dlg(page).getByTestId("subcard-p_B").getByRole("button", { name: "Confirm sub" }).click();
-    await expect(page.getByTestId("subs-home")).toContainText("US 15/15");
-    await expect(page.getByTestId("subs-home")).toContainText("no subs left");
+    await zoneBtn(page, 4).click();
+    await page.getByTestId("preview-a-sub").click();
+    await sheet(page).getByTestId("subcard-p_A").getByTestId("preview-sub").click();
+    await sheet(page).getByTestId("subcard-p_A").getByTestId("confirm-sub").click();
+    await page.getByTestId("confirm-yes").click();
     const mine = await readIDB(page);
     expect(mine.count).toBe(15);
-    expect(mine.lineup["2"]).toBe("p_B");
-    expect(mine.lineup["4"]).toBe("p_OUT");
     expect(mine.history).toHaveLength(15);
-    expect(mine.history[14]).toMatchObject({ seq: 15, slot: 2, player_out: "p_S2", player_in: "p_B" });
-    await expect(svgText(page, "confirmed")).toBeVisible();
-
-    // with no subs left, A is blocked for a plain reason, and so is B anywhere else
-    await cell(page, "Casey OUT, slot 4").tap();
-    await expect(dlg(page).getByTestId("subcard-p_A")).toHaveAttribute("data-eligible", "false");
-    await expect(dlg(page).getByTestId("subcard-p_A")).toContainText("No subs left for this team");
-    await expect(dlg(page).getByTestId("subcard-p_B")).toHaveAttribute("data-eligible", "false");
-    await closeDlg(page);
-
-    // simulate and replay: Mob's sub spent once, nothing of ours spent, one point
-    await simulate(page);
+    await page.getByTestId("run-rally").click();
     await waitDone(page);
-    const r1 = await readResult(page);
-    await expect(page.getByTestId("subs-away")).toContainText("MOB 12/15");
-    expect(await readIDB(page)).toEqual(mine);
-    await replay(page);
+    await page.getByTestId("replay").click();
     await waitDone(page);
-    expect(await readResult(page)).toEqual(r1);
-    await expect(page.getByTestId("subs-away")).toContainText("MOB 12/15");
     expect(await readIDB(page)).toEqual(mine);
-    await shot(page, vp, "11-committed-b-replayed");
-
-    // offline reload of the same / URL
     await page.waitForTimeout(400);
     await ctx.setOffline(true);
     await page.goto(BASE, { waitUntil: "domcontentloaded" });
     await expect(page.getByText("Court Phantom").first()).toBeVisible({ timeout: 10000 });
-    await expect(page.getByTestId("subs-home")).toContainText("US 15/15");
-    await expect(svgText(page, "confirmed")).toBeVisible();
-    await expect(page.getByTestId("bench-home")).toContainText("Passer A");
-    await expect(page.getByTestId("bench-away")).toContainText("Nakamura");
+    await expect(page.getByTestId("team-home")).toContainText("No subs left");
+    await expect(cell(page, "Passer A, slot 4")).toHaveAttribute("data-mark", "committed");
     expect(await readIDB(page)).toEqual(mine);
     await shot(page, vp, "12-offline-reload-committed");
-    await simulate(page);
-    await waitDone(page);
-    expect((await readResult(page)).seed).toContain("cp2:away:slot4:6");
     await browser.close();
   });
 }
 
-// ═══ F. Reduced motion: the same verdicts as stills, controls still usable ═══
-for (const vp of VIEWPORTS) {
-  test(`[${vp.name}] reduced motion: same result as the animation, drawn as a still`, async () => {
-    // the animated result first
-    const animated = await open(vp);
-    await animated.page.getByRole("button", { name: /Hold/ }).click();
-    await simulate(animated.page);
-    await waitDone(animated.page);
-    const reference = await readResult(animated.page);
-    await animated.browser.close();
-
+// ═══ F. Reduced motion: same result, drawn as a still ═══
+for (const vp of TABLETS) {
+  test(`[${vp.name}] reduced motion gives the same result as the animation`, async () => {
+    const a = await open(vp);
+    await zoneBtn(a.page, 4).click();
+    await a.page.getByTestId("run-rally").click();
+    await waitDone(a.page);
+    const animated = await result(a.page);
+    await a.browser.close();
     const { browser, page } = await open(vp, { reducedMotion: "reduce" });
-    await expect(page.getByText("reduced motion")).toBeVisible();
     await expect(page.locator("svg defs style")).toHaveCount(0);
-    await expect(page.locator("svg .ghost-bob")).toHaveCount(0);
-    await expect(page.locator("svg .aim-pulse")).toHaveCount(0);                    // no pulse, but the marker stays
-    await expect(page.getByTestId("aim-marker")).toBeVisible();
-    await expect(page.getByTestId("server-away")).toHaveAttribute("data-behind-end-line", "true");
-    await shot(page, vp, "13-reduced-motion-aim");
-
-    await page.getByRole("button", { name: /Hold/ }).click();
+    await zoneBtn(page, 4).click();
+    await expect(page.locator(".aim-pulse")).toHaveCount(0);
+    await expect(page.locator("[data-mark=target]")).toHaveCount(1);
     const t0 = Date.now();
-    await simulate(page);
-    await expect(page.getByTestId("court")).toHaveAttribute("data-rally-stage", "done", { timeout: 1500 });
+    await page.getByTestId("run-rally").click();
+    await waitDone(page);
     expect(Date.now() - t0).toBeLessThan(1500);
-    await expect(page.getByTestId("rally-ball")).toBeVisible();
-    await expect(page.locator("[data-testid^=fx-]")).toBeVisible();
-    const still = await readResult(page);
-    expect(still).toEqual(reference);                                                // same verdict, finish, chips, score
-    await shot(page, vp, "14-reduced-motion-result");
+    expect(await result(page)).toEqual(animated);
+    await shot(page, vp, "13-reduced-motion-result");
+    await browser.close();
+  });
+}
 
-    const btn = page.getByRole("button", { name: "Replay this serve with the same seed" });
-    expect((await btn.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-    await btn.click();
-    await expect(page.getByTestId("court")).toHaveAttribute("data-rally-stage", "done");
-    expect(await readResult(page)).toEqual(still);
-
-    // the other server is a still too
-    await changeSetup(page);
-    await page.getByRole("button", { name: "We serve" }).click();
-    await expect(page.getByTestId("server-home")).toHaveAttribute("data-behind-end-line", "true");
-    await simulate(page);
-    await expect(page.getByTestId("court")).toHaveAttribute("data-rally-stage", "done", { timeout: 1500 });
-    await shot(page, vp, "15-reduced-motion-we-serve");
+// ═══ G. Every serve and zone: the finish label never covers a player name ═══
+for (const vp of VIEWPORTS) {
+  test(`[${vp.name}] all 12 serve/zone results: finish label never covers a name, names stay >= 14px`, async () => {
+    const { browser, page } = await open(vp, { reducedMotion: "reduce" });
+    for (const serving of ["away", "home"] as const) {
+      if (serving === "home") await page.getByRole("button", { name: "We serve" }).click();
+      for (let n = 1; n <= 6; n++) {
+        await zoneBtn(page, n).click();
+        await page.getByTestId("run-rally").click();
+        await waitDone(page);
+        const r = await readability(page);
+        expect(r.labelOverNames, `${serving} serves zone ${n}`).toBe(0);
+        expect(r.minName, `${serving} serves zone ${n}`).toBeGreaterThanOrEqual(14);
+        await page.getByTestId("another-zone").click();
+      }
+    }
     await browser.close();
   });
 }

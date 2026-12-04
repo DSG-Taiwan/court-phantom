@@ -8,7 +8,7 @@ import type { Slot } from "./types";
 import { MatchState, buildResultSet } from "./matchState";
 import { AWAY_SNAPSHOT, AWAY_BENCH_CANDIDATES, AWAY_PLAYER_NAMES, HOME_PLAYER_NAMES } from "./fixture2";
 import { profile, BENCH_INFO, type Lineup, type Side, type TeamProfile } from "./roster";
-import { ZONE_SLOT, ZONE_LABEL, winChance, type ZoneKey, type Setup } from "./rallySim";
+import { ZONE_SLOT, ZONE_TEXT, winChance, type ZoneKey, type Setup } from "./rallySim";
 
 export const applySwap = (l: Lineup, slot: Slot, incoming: string): Lineup => ({ ...l, [slot]: incoming });
 const NAMES = (side: Side) => (side === "home" ? HOME_PLAYER_NAMES : AWAY_PLAYER_NAMES);
@@ -35,7 +35,7 @@ function metricValue(p: TeamProfile, m: Metric, laneSlot: Slot): number {
 function phrase(c: Change, lane: string): { gain: string; loss: string } {
   const span = `${rnd(c.before)} → ${rnd(c.after)}`;
   switch (c.metric) {
-    case "pass":  return { gain: `Steadier passing on tricky serves at the ${lane} (${span})`, loss: `Shakier passing at the ${lane} (${span})` };
+    case "pass":  return { gain: `Steadier passing on tricky serves in ${lane} (${span})`, loss: `Shakier passing in ${lane} (${span})` };
     case "set":   return { gain: `A setter who makes imperfect passes easier to attack (${span})`, loss: `A weaker setter: imperfect passes are harder to attack (${span})` };
     case "hit":   return { gain: `A hitter who can challenge the block (${span})`, loss: `Less kill power against the block (${span})` };
     case "block": return { gain: `A tougher block at the net (${span})`, loss: `A softer block at the net (${span})` };
@@ -57,7 +57,7 @@ export function describeSub(
 ): SubCard {
   const lineups = { home: setup.home, away: setup.away };
   const outgoing = lineups[side][slot]!;
-  const lane = ZONE_LABEL[setup.zone].toLowerCase();
+  const lane = ZONE_TEXT[setup.zone];
   const laneSlot = ZONE_SLOT[setup.zone];
   const before = profile(lineups[side]);
   const after = profile(applySwap(lineups[side], slot, pid));
@@ -79,7 +79,7 @@ export function describeSub(
   if (gains.length) {
     nextRally = phrase(gains[0]!, lane).gain;
   } else if (info?.role === "receiver" && side !== setup.serving) {
-    nextRally = `No change this rally: the serve is aimed at slot ${laneSlot}, not slot ${slot}.`;
+    nextRally = `No change this rally: the serve is aimed at zone ${laneSlot}, and ${name} would play zone ${slot}.`;
   } else if (info?.role === "receiver") {
     nextRally = `No change this rally: ${name} only helps when ${side === "home" ? "you receive" : "they receive"}, and ${side === "home" ? "you are" : "they are"} serving.`;
   } else if (info?.role === "defender" && side !== setup.serving) {

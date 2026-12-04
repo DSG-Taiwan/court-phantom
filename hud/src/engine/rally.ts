@@ -9,7 +9,7 @@
 import { mulberry32, hashSeed } from "./prng";
 import type { Lineup, Side } from "./roster";
 import {
-  resolve, diceFor, winChance, seedForPossession, ZONE_SLOT, ZONE_LABEL, other,
+  resolve, diceFor, winChance, seedForPossession, ZONE_SLOT, ZONE_TEXT, other,
   type FinalKind, type RallyEvent, type RallyResult, type Setup, type ZoneKey,
 } from "./rallySim";
 import { HOME_PLAYER_NAMES, AWAY_PLAYER_NAMES, TEAM_NAME } from "./fixture2";
@@ -53,7 +53,7 @@ export function planRally(serving: Side, zone: ZoneKey, home: Lineup, away: Line
     return (side === "home" ? HOME_PLAYER_NAMES : AWAY_PLAYER_NAMES)[id] ?? id;
   };
   const S = serving, R = other(S);
-  const lane = ZONE_LABEL[zone].toLowerCase();
+  const lane = ZONE_TEXT[zone];
   const team = (s: Side) => TEAM_NAME[s];
   const s2 = (s: Side) => (s === "home" ? "us" : TEAM_NAME[s]);
   const chips: PhaseChip[] = [];
@@ -95,7 +95,7 @@ function chipFor(
 ): PhaseChip {
   const who = nm(e.side, e.slot);
   switch (e.kind) {
-    case "serve": return { phase: "Serve", text: `${who} serves to the ${lane}.`, good: homeGood(e.side, true) };
+    case "serve": return { phase: "Serve", text: `${who} serves to ${lane}.`, good: homeGood(e.side, true) };
     case "pass": {
       const t = { perfect: "delivers a perfect pass", good: "keeps the pass playable", poor: "passes it off target", shank: "shanks the pass" }[e.quality];
       return { phase: "Pass", text: `${who} ${t}.`, good: homeGood(e.side, e.quality === "perfect" || e.quality === "good") };

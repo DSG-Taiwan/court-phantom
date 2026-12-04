@@ -17,8 +17,7 @@ import type { MatchSnapshot } from "./types";
 export { FIXTURE_SNAPSHOT as HOME_SNAPSHOT } from "./fixture";
 export { PLAYER_NAMES as HOME_PLAYER_NAMES } from "./fixture";
 
-export const TEAM_NAME = { home: "Us", away: "Midnight Mob" } as const;
-export const TEAM_SHORT = { home: "US", away: "MOB" } as const;
+export const TEAM_NAME = { home: "Your team", away: "Midnight Mob" } as const;
 
 export const AWAY_SNAPSHOT: MatchSnapshot = {
   revision: "fixture-v1-away",

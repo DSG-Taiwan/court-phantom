@@ -10,12 +10,25 @@ import type { Slot } from "./types";
 import { RATINGS, profile, type Lineup, type Side } from "./roster";
 import { mulberry32, hashSeed } from "./prng";
 
-export type ZoneKey = "slot4" | "slot5" | "slot6";
-export const ZONE_KEYS: readonly ZoneKey[] = ["slot4", "slot5", "slot6"];
-export const ZONE_SLOT: Record<ZoneKey, Slot> = { slot4: 4, slot5: 5, slot6: 6 };
-export const ZONE_LABEL: Record<ZoneKey, string> = {
-  slot4: "Left-front gap", slot5: "Left-back channel", slot6: "Middle-back seam",
+/**
+ * The six zones of the receiving half, numbered the volleyball way from the receiving team's view:
+ * 1 right back, 2 right front, 3 middle front, 4 left front, 5 left back, 6 middle back.
+ * With rotation offset 0, zone n is covered by the player in service slot n.
+ */
+export type ZoneKey = "slot1" | "slot2" | "slot3" | "slot4" | "slot5" | "slot6";
+export const ZONE_KEYS: readonly ZoneKey[] = ["slot1", "slot2", "slot3", "slot4", "slot5", "slot6"];
+export const ZONE_SLOT: Record<ZoneKey, Slot> = { slot1: 1, slot2: 2, slot3: 3, slot4: 4, slot5: 5, slot6: 6 };
+export const ZONE_NAME: Record<ZoneKey, string> = {
+  slot1: "Right back", slot2: "Right front", slot3: "Middle front",
+  slot4: "Left front", slot5: "Left back", slot6: "Middle back",
 };
+export const ZONE_LABEL: Record<ZoneKey, string> = Object.fromEntries(
+  ZONE_KEYS.map((z) => [z, `Zone ${ZONE_SLOT[z]} · ${ZONE_NAME[z].toLowerCase()}`]),
+) as Record<ZoneKey, string>;
+/** Running-text form: "zone 4 (left front)". */
+export const ZONE_TEXT: Record<ZoneKey, string> = Object.fromEntries(
+  ZONE_KEYS.map((z) => [z, `zone ${ZONE_SLOT[z]} (${ZONE_NAME[z].toLowerCase()})`]),
+) as Record<ZoneKey, string>;
 
 /** Tuning constants. One place, so the story the fixture tells is easy to see and change. */
 export const K = {
@@ -103,12 +116,13 @@ export function winChance(setup: Setup, side: Side, grid = 7): number {
 }
 
 /**
- * One fixed seed per serving side and lane. They were picked so each lane tells a clear story on the
- * SAME dice: aimed at our weak receiver, Hold loses but Passer A wins; aimed at a strong lane, Midnight
- * Mob's sub flips a Hold. Dice never depend on the lineups, so scenarios compare fairly.
+ * One fixed seed per serving side and zone, picked so the dice agree with the odds:
+ *  - where our best legal sub raises our chance (Mob serving to zones 1, 3, 4), Hold loses and that sub wins;
+ *  - everywhere else the sub does not win, and Midnight Mob's own sub decides the Hold.
+ * Dice never depend on the lineups, so every scenario on a zone is compared on the same dice.
  */
-const SEED_PICK: Record<Side, Record<ZoneKey, number>> = {
-  away: { slot4: 6, slot5: 13, slot6: 9 },
-  home: { slot4: 0, slot5: 3, slot6: 25 },
+export const SEED_PICK: Record<Side, Record<ZoneKey, number>> = {
+  away: { slot1: 1, slot2: 11, slot3: 1, slot4: 6, slot5: 4, slot6: 9 },
+  home: { slot1: 0, slot2: 2, slot3: 3, slot4: 1, slot5: 4, slot6: 10 },
 };
 export const seedForPossession = (serving: Side, zone: ZoneKey) => `cp2:${serving}:${zone}:${SEED_PICK[serving][zone]}`;

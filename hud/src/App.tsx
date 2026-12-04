@@ -1,33 +1,31 @@
 /**
- * Court Phantom — App: one playable haunted possession, for either team serving.
+ * Court Phantom — one possession, built for a first-time tester.
  *
- *   1 Aim      pick who serves and which lane. A small marker shows the lane; the receiver and odds change.
- *   2 Choose   Hold or read a sub card (what changes next rally, what you give up). Preview or confirm.
- *              Midnight Mob makes its own sub between rallies, even if we hold.
- *   3 Simulate the server's hand launches the ball; the rally runs on seeded dice.
- *   4 Replay   same seed, same result. No sub is spent and no second point is awarded.
+ * One instruction always sits with the next action:
+ *   1. "Choose where the serve will land."          six labelled zones (or tap a receiver on court)
+ *   2. "Run the rally, or preview a sub first."      Run rally  |  Preview a sub
+ *   3. result                                        Replay with a sub  |  Replay  |  Choose another zone
+ *   4. bench opens on the best fit, same serve       Preview this sub -> "Preview · no sub used"
+ *   5. preview rally                                 Run preview rally
+ *   6. compare                                       Confirm substitution ("Uses your last sub." then asks once more)
  *
- * Saved state: only our match is persisted (IndexedDB). Preview, simulate and replay never write it.
+ * Saved state: only our match is persisted (IndexedDB). Previews, rallies and replays never write it.
+ * Midnight Mob makes its own sub between rallies; a replay restores its starting snapshot.
  */
 import { useState, useCallback, useEffect, useMemo } from "react";
 import { useDualMatch } from "./hooks/useDualMatch";
 import { DualCourtSVG, type BenchGhost, type Preview } from "./components/DualCourtSVG";
-import { BenchPanelSheet } from "./components/BenchPanel";
+import { TeamBenchSheet, ConfirmSub, REASON_PLAIN, type BenchEntry } from "./components/BenchPanel";
 import { ConfirmToast } from "./components/ConfirmToast";
-import {
-  GuideRail, Scoreboard, ServeToggle, LanePicker, MobMove, CallSummary, RallyCard, CompareMatrix,
-  type Guide, type CompareRow,
-} from "./components/GamePanels";
+import { Scoreboard, ActionBar, ZoneGrid, MobMove, RallyCard, CompareList, type Act, type CompareRow } from "./components/GamePanels";
 import {
   AWAY_SNAPSHOT, HOME_PLAYER_NAMES, AWAY_PLAYER_NAMES, HOME_BENCH_CANDIDATES, AWAY_BENCH_CANDIDATES,
-  TEAM_NAME, TEAM_SHORT,
 } from "./engine/fixture2";
 import { ZONE_KEYS, ZONE_SLOT, ZONE_LABEL, winChance, seedForPossession, other, type ZoneKey, type Setup } from "./engine/rallySim";
-import { applySwap, chooseMobSub, describeSub, type SubCard } from "./engine/bench";
+import { applySwap, chooseMobSub, describeSub } from "./engine/bench";
 import { planRally, scoreAfter, SCORE_BASE } from "./engine/rally";
 import { BENCH_INFO, type Lineup, type Side } from "./engine/roster";
-import { RevisionMismatchError } from "./engine/dualMatch";
-import type { BenchPanel, TeamSnapshot } from "./engine/dualMatch";
+import { RevisionMismatchError, type BenchPanel } from "./engine/dualMatch";
 import type { Slot } from "./engine/types";
 
 function useReducedMotion(): boolean {
@@ -43,21 +41,18 @@ function useReducedMotion(): boolean {
   return reduced;
 }
 
-const subLabel = (side: Side, s: TeamSnapshot) => {
-  const left = s.substitutionCap - s.substitutionCount;
-  return `${TEAM_SHORT[side]} ${s.substitutionCount}/${s.substitutionCap} · ${left === 0 ? "no subs left" : `${left} sub${left === 1 ? "" : "s"} left`}`;
-};
 const NAMES = { home: HOME_PLAYER_NAMES, away: AWAY_PLAYER_NAMES };
+const CANDS = { home: HOME_BENCH_CANDIDATES, away: AWAY_BENCH_CANDIDATES };
+const zoneOf = (slot: Slot) => `slot${slot}` as ZoneKey;
 
 export default function App() {
   const rm = useReducedMotion();
   const { loadStatus, homeSnap, awaySnap, confirmedHomeSwap, openBenchPanel, previewSwap, commitHomeSwap, commitAwaySwap, resetAwayForReplay } = useDualMatch();
 
-  const [mode, setMode] = useState<"plan" | "simulate">("plan");
-  const [guide, setGuide] = useState<Guide>("aim");
   const [serving, setServing] = useState<Side>("away");
-  const [zone, setZone] = useState<ZoneKey>("slot4");
-  const [benchPanel, setBenchPanel] = useState<BenchPanel | null>(null);
+  const [zone, setZone] = useState<ZoneKey | null>(null);
+  const [mode, setMode] = useState<"plan" | "simulate">("plan");
+  const [sheet, setSheet] = useState<{ side: Side } | null>(null);
   const [homePick, setHomePick] = useState<{ pid: string; slot: Slot } | null>(null);
   const [mobOn, setMobOn] = useState(true);
   const [mobCommitted, setMobCommitted] = useState(false);
@@ -65,219 +60,249 @@ export default function App() {
   const [commitError, setCommitError] = useState<string | null>(null);
   const [runId, setRunId] = useState(0);
   const [doneRun, setDoneRun] = useState<number | null>(null);
+  const [ranWith, setRanWith] = useState<{ pid: string | null } | null>(null);
 
-  // ── Lineups the simulation will use ───────────────────────────────────────
+  // ── Lineups ───────────────────────────────────────────────────────────────
   const homeCommit = homeSnap.history.length > 14 ? homeSnap.history[14]! : null;   // the one new saved record
   const homeLive = homeSnap.lineup as Lineup;
   const awayBase = AWAY_SNAPSHOT.lineup as Lineup;
-  const homeLineup = useMemo(
-    () => (homePick && !homeCommit ? applySwap(homeLive, homePick.slot, homePick.pid) : homeLive),
-    [homeLive, homePick, homeCommit],
-  );
-  const seed = seedForPossession(serving, zone);
-  const mobPlan = useMemo(() => chooseMobSub(serving, zone, homeLineup, seed), [serving, zone, homeLineup, seed]);
-  const mobActive = mobOn && !!mobPlan;
-  const awayLineup = mobActive ? applySwap(awayBase, mobPlan!.slot, mobPlan!.pid) : awayBase;
-  const plan = useMemo(() => planRally(serving, zone, homeLineup, awayLineup), [serving, zone, homeLineup, awayLineup]);
+  const homeLineup = useMemo(() => (homePick && !homeCommit ? applySwap(homeLive, homePick.slot, homePick.pid) : homeLive), [homeLive, homePick, homeCommit]);
+  const mobFor = useCallback((z: ZoneKey, h: Lineup) => {
+    const p = mobOn ? chooseMobSub(serving, z, h, seedForPossession(serving, z)) : null;
+    return { plan: p, lineup: p ? applySwap(awayBase, p.slot, p.pid) : awayBase };
+  }, [mobOn, serving, awayBase]);
 
+  const mobPlanRaw = useMemo(() => (zone ? chooseMobSub(serving, zone, homeLineup, seedForPossession(serving, zone)) : null), [zone, serving, homeLineup]);
+  const mobActive = mobOn && !!mobPlanRaw;
+  const awayLineup = mobActive ? applySwap(awayBase, mobPlanRaw!.slot, mobPlanRaw!.pid) : awayBase;
+  const plan = useMemo(() => (zone ? planRally(serving, zone, homeLineup, awayLineup) : null), [zone, serving, homeLineup, awayLineup]);
   const rallyDone = mode === "simulate" && doneRun === runId;
-  const score = rallyDone ? scoreAfter(SCORE_BASE, plan.winner) : SCORE_BASE;   // derived, never accumulated
+  const score = rallyDone && plan ? scoreAfter(SCORE_BASE, plan.winner) : SCORE_BASE;   // derived, never accumulated
+  const receiving = other(serving);
 
-  // ── Lane picker: our chance and the receiver for each lane, same dice ─────
-  const lanes = useMemo(() => {
+  // ── Zone chances and receivers, same dice per zone ────────────────────────
+  const zones = useMemo(() => {
     const chances = {} as Record<ZoneKey, number>, receivers = {} as Record<ZoneKey, string>;
     for (const z of ZONE_KEYS) {
-      const mp = chooseMobSub(serving, z, homeLineup, seedForPossession(serving, z));
-      const al = mobOn && mp ? applySwap(awayBase, mp.slot, mp.pid) : awayBase;
+      const al = mobFor(z, homeLineup).lineup;
       chances[z] = winChance({ serving, zone: z, home: homeLineup, away: al, seed: "" }, "home");
-      const recvSide = other(serving);
-      const id = (recvSide === "home" ? homeLineup : al)[ZONE_SLOT[z]]!;
-      receivers[z] = NAMES[recvSide][id] ?? id;
+      const id = (receiving === "home" ? homeLineup : al)[ZONE_SLOT[z]]!;
+      receivers[z] = NAMES[receiving][id] ?? id;
     }
     return { chances, receivers };
-  }, [serving, homeLineup, mobOn, awayBase]);
+  }, [serving, receiving, homeLineup, mobFor]);
 
-  // ── Bench ghosts for the sidelines, from the engine's slot-specific eligibility ──
-  const bench = useMemo(() => {
-    const build = (side: Side, cands: { player_id: string; proposed_slot: Slot }[], previewed: string | null): BenchGhost[] => {
-      const out: BenchGhost[] = [];
-      for (const pid of [...new Set(cands.map((c) => c.player_id))]) {
-        const rs = cands.filter((c) => c.player_id === pid).flatMap((c) =>
-          openBenchPanel(side, c.proposed_slot).results.filter((r) => r.action === "swap" && r.player_id === pid) as { eligible: boolean; reason: string }[]);
-        if (rs.some((r) => r.reason === "barred")) continue;   // already on court
-        out.push({ id: pid, name: NAMES[side][pid] ?? pid, role: BENCH_INFO[pid]?.title ?? "", blocked: rs.every((r) => !r.eligible), previewed: previewed === pid });
-      }
-      return out;
-    };
-    return {
-      home: build("home", HOME_BENCH_CANDIDATES, homePick?.pid ?? null),
-      away: build("away", AWAY_BENCH_CANDIDATES, null),
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [openBenchPanel, homeSnap.revision, awaySnap.revision, homePick]);
-
-  // ── Sub cards for whichever bench panel is open ───────────────────────────
-  const cards = useMemo(() => {
-    const out: Record<string, SubCard> = {};
-    if (!benchPanel) return out;
-    const mine = benchPanel.side === "home";
-    const setup: Setup = { serving, zone, home: mine ? homeLive : homeLineup, away: mine ? awayLineup : awayBase, seed };
-    for (const r of benchPanel.results) {
-      if (r.action !== "swap" || !r.eligible) continue;
-      out[r.player_id] = describeSub(setup, benchPanel.side, benchPanel.slot, r.player_id, r.subs_remaining_after);
+  // ── Bench entries (cards), from the engine's slot-specific eligibility ───
+  const entriesFor = useCallback((side: Side): BenchEntry[] => {
+    const cands = CANDS[side];
+    const setup: Setup | null = zone ? { serving, zone, home: side === "home" ? homeLive : homeLineup, away: side === "home" ? awayLineup : awayBase, seed: "" } : null;
+    const out: BenchEntry[] = [];
+    for (const pid of [...new Set(cands.map((c) => c.player_id))]) {
+      const res = cands.filter((c) => c.player_id === pid).map((c) => {
+        const panel: BenchPanel = openBenchPanel(side, c.proposed_slot);
+        const r = panel.results.find((x) => x.action === "swap" && x.player_id === pid) as Extract<BenchPanel["results"][number], { action: "swap" }>;
+        return { slot: c.proposed_slot as Slot, outgoing: panel.outgoing, r };
+      });
+      const pick = res.find((x) => x.r.eligible) ?? res.find((x) => x.r.reason === "barred") ?? res[0]!;
+      const outName = NAMES[side][pick.outgoing] ?? pick.outgoing;
+      const blockedNotes = res.filter((x) => x !== pick && !x.r.eligible && x.r.reason !== "barred")
+        .map((x) => `Can't replace ${NAMES[side][x.outgoing] ?? x.outgoing} in slot ${x.slot}: ${REASON_PLAIN[x.r.reason]?.toLowerCase().replace(/\.$/, "") ?? x.r.reason}.`);
+      out.push({
+        pid, name: NAMES[side][pid] ?? pid, title: BENCH_INFO[pid]?.title ?? "",
+        slot: pick.slot, outName, eligible: pick.r.eligible, reason: pick.r.reason, blockedNotes,
+        card: pick.r.eligible && setup ? describeSub(setup, side, pick.slot, pid, pick.r.subs_remaining_after) : undefined,
+        remainingAfter: pick.r.subs_remaining_after,
+      });
     }
     return out;
-  }, [benchPanel, serving, zone, homeLive, homeLineup, awayLineup, awayBase, seed]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openBenchPanel, zone, serving, homeLive, homeLineup, awayLineup, awayBase, homeSnap.revision, awaySnap.revision]);
+  const homeEntries = useMemo(() => entriesFor("home"), [entriesFor]);
+  const awayEntries = useMemo(() => entriesFor("away"), [entriesFor]);
+  const legalHome = homeEntries.filter((e) => e.eligible && e.card);
+  const bestFit = legalHome.slice().sort((a, b) => b.card!.after - a.card!.after)[0] ?? null;
+  const pickEntry = homePick ? homeEntries.find((e) => e.pid === homePick.pid) ?? null : null;
+
+  const benchGhosts = (entries: BenchEntry[], previewed: string | null): BenchGhost[] =>
+    entries.filter((e) => e.reason !== "barred").map((e) => ({ id: e.pid, name: e.name, role: e.title, blocked: !e.eligible, previewed: previewed === e.pid }));
 
   // ── Handlers ──────────────────────────────────────────────────────────────
-  const handleLane = useCallback((z: ZoneKey) => { setZone(z); setBenchPanel(null); setGuide("choose"); }, []);
-  const handleServing = useCallback((s: Side) => { setServing(s); setBenchPanel(null); setGuide("choose"); }, []);
+  const chooseZone = useCallback((z: ZoneKey) => {
+    resetAwayForReplay(); setMobCommitted(false);
+    setZone(z); setMode("plan"); setSheet(null); setRanWith(null);
+  }, [resetAwayForReplay]);
+  const chooseServing = useCallback((s: Side) => {
+    resetAwayForReplay(); setMobCommitted(false);
+    setServing(s); setZone(null); setMode("plan"); setSheet(null); setRanWith(null);
+  }, [resetAwayForReplay]);
   const handleTap = useCallback((side: Side, slot: Slot) => {
-    if (mode === "simulate") return;
-    setBenchPanel(openBenchPanel(side, slot)); setGuide("choose");
-  }, [mode, openBenchPanel]);
+    if (mode === "simulate" && !rallyDone) return;
+    if (side === receiving) chooseZone(zoneOf(slot));
+    else setSheet({ side });
+  }, [mode, rallyDone, receiving, chooseZone]);
 
-  const handlePreview = useCallback((pid: string) => {
-    if (!benchPanel || benchPanel.side !== "home") return;
-    if (!pid) { setHomePick(null); return; }
-    if (!previewSwap("home", pid, benchPanel.slot, benchPanel.outgoing).eligibility.eligible) return;
-    setHomePick({ pid, slot: benchPanel.slot });
-  }, [benchPanel, previewSwap]);
-
-  const handleCommit = useCallback(async (pid: string) => {
-    if (!benchPanel || benchPanel.side !== "home" || committing) return;
-    setCommitting(true); setCommitError(null);
-    try { await commitHomeSwap(pid, benchPanel.slot); setHomePick(null); setBenchPanel(null); }
-    catch (e) { setCommitError(e instanceof RevisionMismatchError ? "Already applied: revision mismatch." : String(e)); }
-    finally { setCommitting(false); }
-  }, [benchPanel, committing, commitHomeSwap]);
-
-  const handleHold = useCallback(() => { setBenchPanel(null); setHomePick(null); setGuide("choose"); }, []);
-
-  /** Start a run from the starting snapshot. Midnight Mob spends its sub here, once, and a replay restarts from scratch. */
   const startRun = useCallback(() => {
+    if (!zone) return;
     resetAwayForReplay();
-    if (mobActive && mobPlan) { commitAwaySwap(mobPlan.pid, mobPlan.slot, mobPlan.outgoing); setMobCommitted(true); }
-    else setMobCommitted(false);
-    setBenchPanel(null); setCommitError(null); setMode("simulate"); setGuide("simulate"); setRunId((r) => r + 1);
-  }, [resetAwayForReplay, commitAwaySwap, mobActive, mobPlan]);
+    if (mobActive && mobPlanRaw) { commitAwaySwap(mobPlanRaw.pid, mobPlanRaw.slot, mobPlanRaw.outgoing); setMobCommitted(true); } else setMobCommitted(false);
+    setSheet(null); setCommitError(null); setMode("simulate"); setRanWith({ pid: homeCommit ? null : homePick?.pid ?? null }); setRunId((r) => r + 1);
+  }, [zone, resetAwayForReplay, commitAwaySwap, mobActive, mobPlanRaw, homePick, homeCommit]);
+  const onRallyDone = useCallback(() => setDoneRun(runId), [runId]);
 
-  const handleRallyDone = useCallback(() => { setDoneRun(runId); setGuide("replay"); }, [runId]);
-  const handleChangeSetup = useCallback(() => { resetAwayForReplay(); setMobCommitted(false); setMode("plan"); setGuide("choose"); }, [resetAwayForReplay]);
+  const backToPlan = useCallback(() => { resetAwayForReplay(); setMobCommitted(false); setMode("plan"); }, [resetAwayForReplay]);
+  const replayWithSub = useCallback(() => { backToPlan(); setSheet({ side: "home" }); }, [backToPlan]);
+  const anotherZone = useCallback(() => { backToPlan(); setZone(null); setSheet(null); setRanWith(null); }, [backToPlan]);
 
-  // ── Compare: every option we could take now, against Mob holding or subbing, on the same dice ──
-  const compare = useMemo(() => {
-    if (!rallyDone) return null;
-    const cols = mobPlan ? ["Mob holds", "Mob subs"] : ["Mob holds"];
-    const opts: { label: string; lineup: Lineup; active: boolean }[] = [];
-    if (homeCommit) {
-      opts.push({ label: `${HOME_PLAYER_NAMES[homeCommit.player_in]} (confirmed)`, lineup: homeLive, active: true });
-    } else {
-      opts.push({ label: "Hold", lineup: homeLive, active: !homePick });
-      for (const slot of [4, 2] as Slot[]) {
-        for (const r of openBenchPanel("home", slot).results) {
-          if (r.action === "swap" && r.eligible) {
-            opts.push({ label: `${HOME_PLAYER_NAMES[r.player_id]} at slot ${slot}`, lineup: applySwap(homeLive, slot, r.player_id),
-              active: homePick?.pid === r.player_id && homePick.slot === slot });
-          }
-        }
-      }
+  const previewEntry = useCallback((e: BenchEntry) => {
+    if (!previewSwap("home", e.pid, e.slot, homeLive[e.slot]!).eligibility.eligible) return;
+    setHomePick({ pid: e.pid, slot: e.slot });
+  }, [previewSwap, homeLive]);
+  const clearPreview = useCallback(() => { setHomePick(null); }, []);
+
+  const confirmEntry = useCallback(async (e: BenchEntry) => {
+    if (committing) return;
+    setCommitting(true); setCommitError(null);
+    try {
+      await commitHomeSwap(e.pid, e.slot);
+      setHomePick(null); setSheet(null); backToPlan(); setRanWith(null);
+    } catch (err) {
+      setCommitError(err instanceof RevisionMismatchError ? "Already applied: revision mismatch." : String(err));
+    } finally { setCommitting(false); }
+  }, [committing, commitHomeSwap, backToPlan]);
+
+  // ── Compare: Hold and each legal sub, on the same serve and dice ──────────
+  const compare = useMemo((): CompareRow[] => {
+    if (!zone || !rallyDone) return [];
+    const opts: { label: string; lineup: Lineup; pid: string | null }[] = [];
+    if (homeCommit) opts.push({ label: `With ${HOME_PLAYER_NAMES[homeCommit.player_in]} (sub made)`, lineup: homeLive, pid: null });
+    else {
+      opts.push({ label: "Hold", lineup: homeLive, pid: null });
+      for (const e of legalHome) opts.push({ label: `With ${e.name}`, lineup: applySwap(homeLive, e.slot, e.pid), pid: e.pid });
     }
-    const rows: CompareRow[] = opts.map((o) => ({
-      label: o.label, active: o.active,
-      cells: cols.map((_, ci) => {
-        const al = ci === 1 && mobPlan ? applySwap(awayBase, mobPlan.slot, mobPlan.pid) : awayBase;
-        const p = planRally(serving, zone, o.lineup, al);
-        return { chance: p.winChance, won: p.winner === "home" };
-      }),
-    }));
-    return { rows, cols };
-  }, [rallyDone, mobPlan, homeCommit, homeLive, homePick, openBenchPanel, serving, zone, awayBase]);
+    return opts.map((o) => {
+      const p = planRally(serving, zone, o.lineup, mobFor(zone, o.lineup).lineup);
+      return { label: o.label, won: p.winner === "home", chance: p.winChance, active: (ranWith?.pid ?? null) === o.pid, tested: true };
+    });
+  }, [zone, rallyDone, homeCommit, homeLive, legalHome, serving, mobFor, ranWith]);
 
-  if (loadStatus === "loading") {
-    return <div style={{ minHeight: "100dvh", display: "grid", placeItems: "center", color: "#64748b", fontSize: 13 }}>Loading match…</div>;
+  if (loadStatus === "loading") return <div style={{ minHeight: "100dvh", display: "grid", placeItems: "center", color: "#94a3b8", fontSize: 16 }}>Loading match…</div>;
+
+  // ── What to say, and what to offer, right now ─────────────────────────────
+  let instruction = "Choose where the serve will land.";
+  let primary: Act | undefined;
+  let secondary: Act[] = [];
+  let showZones = mode === "plan";
+  let confirmHere: BenchEntry | null = null;
+  const previewOn = !!homePick && !homeCommit;
+  const usedSub = (ranWith?.pid ?? null) !== null;
+  if (mode === "plan" && zone) {
+    if (previewOn) {
+      instruction = `Preview · no sub used. Run the same serve with ${pickEntry?.name} to compare with Hold.`;
+      primary = { label: "Run preview rally", onClick: startRun, testId: "run-preview", aria: "Run preview rally" };
+      secondary = [{ label: "Clear preview", onClick: clearPreview, testId: "clear-preview" }];
+    } else {
+      instruction = homeCommit ? `Substitution made: ${HOME_PLAYER_NAMES[homeCommit.player_in]} is in. Run the rally with your new lineup.` : "Run the rally, or preview a sub first.";
+      primary = { label: "Run rally", onClick: startRun, testId: "run-rally", aria: "Run rally" };
+      if (!homeCommit) secondary = [{ label: "Preview a sub", onClick: () => setSheet({ side: "home" }), testId: "preview-a-sub" }];
+    }
+  } else if (mode === "simulate" && !rallyDone) {
+    instruction = "Watch the serve.";
+    showZones = false;
+  } else if (mode === "simulate" && rallyDone) {
+    showZones = false;
+    if (usedSub && pickEntry) {
+      instruction = "Compare the two results below. Confirming makes the sub real.";
+      confirmHere = pickEntry;
+      secondary = [
+        { label: "Replay", onClick: startRun, testId: "replay" },
+        { label: "Back to Hold", onClick: () => { clearPreview(); backToPlan(); setRanWith(null); }, testId: "back-to-hold" },
+        { label: "Choose another zone", onClick: anotherZone, testId: "another-zone" },
+      ];
+    } else if (!homeCommit && legalHome.length) {
+      instruction = "Same serve, same dice: see what a sub would change.";
+      primary = { label: "Replay with a sub", onClick: replayWithSub, testId: "replay-with-sub" };
+      secondary = [{ label: "Replay", onClick: startRun, testId: "replay" }, { label: "Choose another zone", onClick: anotherZone, testId: "another-zone" }];
+    } else {
+      instruction = "Replay this serve, or choose another zone.";
+      primary = { label: "Replay", onClick: startRun, testId: "replay" };
+      secondary = [{ label: "Choose another zone", onClick: anotherZone, testId: "another-zone" }];
+    }
   }
 
-  const aim = { side: other(serving), slot: ZONE_SLOT[zone] };
+  const aim = zone ? { side: receiving, slot: ZONE_SLOT[zone] } : null;
   const previews: { home?: Preview; away?: Preview } = {};
-  if (homePick && !homeCommit) previews.home = { slot: homePick.slot, pid: homePick.pid, name: HOME_PLAYER_NAMES[homePick.pid]! };
-  if (mobActive && !mobCommitted) previews.away = { slot: mobPlan!.slot, pid: mobPlan!.pid, name: mobPlan!.name };
-  const ours = homeCommit ? `${HOME_PLAYER_NAMES[homeCommit.player_in]} confirmed (saved)`
-    : homePick ? `${HOME_PLAYER_NAMES[homePick.pid]} preview (not saved)` : "Hold";
-  const theirs = mobCommitted ? `${mobPlan!.name} subbed in (their sub spent)`
-    : mobActive ? `${mobPlan!.name} will sub in (not spent yet)` : "holds";
-  const receiverName = lanes.receivers[zone];
+  if (previewOn) previews.home = { slot: homePick!.slot, pid: homePick!.pid, name: HOME_PLAYER_NAMES[homePick!.pid]!, note: "Preview · no sub used" };
+  if (mobActive && !mobCommitted) previews.away = { slot: mobPlanRaw!.slot, pid: mobPlanRaw!.pid, name: mobPlanRaw!.name, note: "Mob's planned sub" };
+  const lineupLabel = homeCommit ? `With ${HOME_PLAYER_NAMES[homeCommit.player_in]} · substitution made`
+    : ranWith?.pid ? `With ${HOME_PLAYER_NAMES[ranWith.pid]} · preview, no sub used` : "Hold";
 
   return (
-    <div style={{ minHeight: "100dvh", display: "flex", flexDirection: "column", fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" }}>
-      <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 14px",
-        borderBottom: "1px solid #1e293b", background: "rgba(5,7,15,0.92)", minHeight: 62 }}>
+    <div style={{ minHeight: "100dvh", display: "flex", flexDirection: "column" }}>
+      <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, padding: "8px 14px", borderBottom: "1px solid #1e293b", background: "#05070f", minHeight: 56 }}>
         <div>
-          <div style={{ fontWeight: 900, fontSize: 18, letterSpacing: 0.4, color: "#e9d5ff" }}>👻 Court Phantom</div>
-          <div style={{ fontSize: 10.5, color: "#64748b" }}>Us vs {TEAM_NAME.away} · simulation · fixture estimates</div>
+          <div style={{ fontWeight: 900, fontSize: 19, color: "#ede9fe" }}>👻 Court Phantom</div>
+          <div style={{ fontSize: 13, color: "#94a3b8" }}>Serve-receive simulator · estimates from fixture ratings</div>
         </div>
-        <div style={{ textAlign: "right" }}>
-          <div data-testid="revision" style={{ fontSize: 10, color: "#94a3b8", background: "#111827", padding: "2px 8px", borderRadius: 20, fontFamily: "monospace" }}>{homeSnap.revision}</div>
-          {rm && <div style={{ fontSize: 10, color: "#64748b", marginTop: 2 }}>reduced motion</div>}
+        <div role="group" aria-label="Who serves" style={{ display: "flex", gap: 6 }}>
+          {(["away", "home"] as Side[]).map((s) => (
+            <button key={s} onClick={() => chooseServing(s)} aria-pressed={serving === s} style={{
+              padding: "6px 12px", fontSize: 15, fontWeight: 800, cursor: "pointer", borderRadius: 9,
+              color: serving === s ? "#fef9c3" : "#cbd5e1", background: serving === s ? "#3a2f05" : "#0b1020",
+              border: `1.5px solid ${serving === s ? "#facc15" : "#334155"}`,
+            }}>{s === "away" ? "Midnight Mob serves" : "We serve"}</button>
+          ))}
         </div>
       </header>
 
       <div className="cp-layout">
         <section className="cp-courtcol" aria-label="Court">
-          <Scoreboard score={score} popSide={rallyDone ? plan.winner : null} reducedMotion={rm} />
+          <Scoreboard score={score} serving={serving} popSide={rallyDone && plan ? plan.winner : null} reducedMotion={rm}
+            subs={{ home: { used: homeSnap.substitutionCount, cap: homeSnap.substitutionCap }, away: { used: awaySnap.substitutionCount, cap: awaySnap.substitutionCap } }} />
           <DualCourtSVG
-            homeSnap={homeSnap} awaySnap={awaySnap} names={NAMES} serving={serving} aim={aim}
-            previews={previews}
-            committed={{ home: homeCommit ? (homeCommit.slot as Slot) : undefined, away: mobCommitted && mobPlan ? mobPlan.slot : undefined }}
-            bench={bench}
-            subLabels={{ home: subLabel("home", homeSnap), away: subLabel("away", awaySnap) }}
-            reducedMotion={rm}
-            rally={mode === "simulate" ? { runId, active: true, plan } : null}
-            onRallyDone={handleRallyDone} onPlayerTap={handleTap} />
+            homeSnap={homeSnap} awaySnap={awaySnap} names={NAMES} serving={serving} aim={aim} previews={previews}
+            committed={{ home: homeCommit ? (homeCommit.slot as Slot) : undefined, away: mobCommitted && mobPlanRaw ? mobPlanRaw.slot : undefined }}
+            bench={{ home: benchGhosts(homeEntries, homePick?.pid ?? null), away: benchGhosts(awayEntries, null) }}
+            reducedMotion={rm} rally={mode === "simulate" && plan ? { runId, active: true, plan } : null}
+            onRallyDone={onRallyDone} onPlayerTap={handleTap} />
         </section>
 
         <aside className="cp-sidecol" aria-label="Controls">
-          <GuideRail guide={guide} />
+          <ActionBar instruction={instruction} primary={primary} secondary={secondary}>
+            {showZones && !zone && (
+              <ZoneGrid receiving={receiving} current={zone} onChange={chooseZone} chances={zones.chances} receivers={zones.receivers} reducedMotion={rm} />
+            )}
+            {confirmHere && (
+              <ConfirmSub entry={confirmHere} committing={committing} onConfirm={confirmEntry} />
+            )}
+          </ActionBar>
+          {commitError && <div role="alert" style={{ padding: "8px 10px", fontSize: 15, color: "#fecaca", background: "#2a0a0d", border: "1px solid #ef4444", borderRadius: 10 }}>⚠ {commitError}</div>}
 
-          {mode === "plan" && (
-            <>
-              <ServeToggle serving={serving} onChange={handleServing} />
-              <LanePicker current={zone} onChange={handleLane} chances={lanes.chances} receivers={lanes.receivers} serving={serving} reducedMotion={rm} />
-              <div data-testid="receiver-callout" style={{ padding: "7px 10px", fontSize: 12, background: "rgba(251,146,60,0.08)", border: "1px solid rgba(251,146,60,0.28)", borderRadius: 8 }}>
-                <b style={{ color: "#fb923c" }}>↗ {ZONE_LABEL[zone]}</b>
-                <span style={{ color: "#cbd5e1", marginLeft: 8 }}>{receiverName} takes the serve</span>
-              </div>
-              <MobMove plan={mobPlan} on={mobOn} onToggle={() => setMobOn((v) => !v)} committed={false} />
-              <CallSummary ours={ours} theirs={theirs} />
-              {commitError && <div role="alert" style={{ padding: "7px 10px", fontSize: 12, color: "#fecaca", background: "rgba(239,68,68,0.1)", border: "1px solid rgba(239,68,68,0.3)", borderRadius: 8 }}>⚠ {commitError}</div>}
-              <div style={{ display: "flex", gap: 8 }}>
-                <button onClick={handleHold} aria-label="Hold — keep current lineup" style={{ flex: 1, cursor: "pointer", fontWeight: 800, fontSize: 14, color: "#cbd5e1", background: "#0a0d1d", border: "1.5px solid #334155", borderRadius: 10 }}>⏸ Hold</button>
-                <button onClick={startRun} aria-label="Simulate the serve" style={{ flex: 2, cursor: "pointer", fontWeight: 800, fontSize: 14, color: "#fff", border: "none", borderRadius: 10, background: "linear-gradient(135deg,#6d28d9,#0ea5e9)" }}>▶ Simulate serve</button>
-              </div>
-            </>
-          )}
+          {mode === "simulate" && plan && <RallyCard plan={plan} done={rallyDone} reducedMotion={rm} lineupLabel={lineupLabel} />}
+          {compare.length > 0 && zone && <CompareList rows={compare} zoneLabel={ZONE_LABEL[zone]} />}
 
-          {mode === "simulate" && (
-            <>
-              <RallyCard plan={plan} done={rallyDone} reducedMotion={rm} onReplay={startRun} onChange={handleChangeSetup} />
-              {compare && <CompareMatrix rows={compare.rows} cols={compare.cols} lane={ZONE_LABEL[zone]} />}
-              <MobMove plan={mobPlan} on={mobOn} onToggle={() => {}} committed={mobCommitted} />
-              <CallSummary ours={ours} theirs={theirs} />
-            </>
+          {showZones && zone && (
+            <section aria-label="Change zone" style={{ padding: "10px 12px", background: "#0b1020", border: "1.5px solid #334155", borderRadius: 12 }}>
+              <ZoneGrid receiving={receiving} current={zone} onChange={chooseZone} chances={zones.chances} receivers={zones.receivers} reducedMotion={rm} />
+            </section>
           )}
-          <div style={{ fontSize: 10.5, color: "#475569", textAlign: "center", padding: "0 6px" }}>Estimates are fixture values · simulation only · not a full NCAA rules engine</div>
+          {zone && <MobMove plan={mobPlanRaw} on={mobOn} onToggle={mode === "plan" ? () => setMobOn((v) => !v) : undefined} committed={mobCommitted} onOpenBench={() => setSheet({ side: "away" })} />}
+
+          <div style={{ fontSize: 13, color: "#94a3b8", textAlign: "center" }}>Estimates come from fixture ratings · simulation only · not a full NCAA rules engine</div>
         </aside>
       </div>
 
-      {benchPanel && (
+      {sheet && (
         <>
-          <div className="cp-scrim" onClick={() => setBenchPanel(null)} />
-          <BenchPanelSheet panel={benchPanel} names={NAMES[benchPanel.side]} side={benchPanel.side} teamName={benchPanel.side === "home" ? "Your team" : TEAM_NAME.away}
-            cards={cards} mobPlanPid={benchPanel.side === "away" && mobActive && mobPlan!.slot === benchPanel.slot ? mobPlan!.pid : null}
-            onClose={() => setBenchPanel(null)} onPreview={handlePreview} onCommit={handleCommit}
-            previewedPid={benchPanel.side === "home" && homePick?.slot === benchPanel.slot ? homePick.pid : null}
-            committedPid={benchPanel.side === "home" && homeCommit?.slot === benchPanel.slot ? homeCommit.player_in : null}
-            committing={committing} reducedMotion={rm} />
+          <div className="cp-scrim" onClick={() => setSheet(null)} />
+          <TeamBenchSheet
+            side={sheet.side} teamName={sheet.side === "home" ? "Your" : "Midnight Mob"}
+            entries={sheet.side === "home" ? homeEntries : awayEntries}
+            focusPid={sheet.side === "home" ? bestFit?.pid ?? null : null}
+            previewPid={sheet.side === "home" && previewOn ? homePick!.pid : null}
+            committedPid={sheet.side === "home" ? homeCommit?.player_in ?? null : mobCommitted ? mobPlanRaw?.pid ?? null : null}
+            mobPlanPid={sheet.side === "away" && mobActive && !mobCommitted ? mobPlanRaw!.pid : null}
+            committing={committing} reducedMotion={rm}
+            onClose={() => setSheet(null)} onPreview={previewEntry} onClearPreview={clearPreview} onRunPreview={startRun} onConfirm={confirmEntry} />
         </>
       )}
 

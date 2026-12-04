@@ -1,97 +1,62 @@
-*, *::before, *::after {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
-}
-
-html, body, #root {
-  height: 100%;
-}
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html, body, #root { height: 100%; }
 
 body {
-  /* Dark gym lighting: a cool pool of light from above, near-black at the edges. */
   background:
-    radial-gradient(ellipse 80% 55% at 50% 0%, #20124a 0%, rgba(32, 18, 74, 0) 70%),
+    radial-gradient(ellipse 80% 55% at 50% 0%, #1d1240 0%, rgba(29, 18, 64, 0) 70%),
     #060814;
   background-attachment: fixed;
   color: #e2e8f0;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 16px;
+  line-height: 1.4;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
   overflow-x: hidden;
 }
 
-::-webkit-scrollbar { width: 6px; }
-::-webkit-scrollbar-track { background: #0b1020; }
-::-webkit-scrollbar-thumb { background: #1e293b; border-radius: 3px; }
+:focus-visible { outline: 2px solid #a78bfa; outline-offset: 2px; border-radius: 4px; }
+/* Browsers default buttons to 13.33px; nothing in a control may render below 14px. */
+button { font-family: inherit; font-size: 16px; min-height: 44px; }
 
-:focus-visible {
-  outline: 2px solid #a78bfa;
-  outline-offset: 2px;
-  border-radius: 4px;
-}
-
-button { font-family: inherit; min-height: 44px; }
-
-/* ── Layout: one column on phones and portrait tablets, two on landscape tablets ── */
-.cp-layout {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  width: 100%;
-  max-width: 640px;
-  margin: 0 auto;
-  padding: 10px 12px 24px;
-}
-.cp-courtcol { flex: 1 1 auto; min-width: 0; }
-.cp-sidecol { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
-
+/* ── Layout: one column on portrait tablets, two on landscape ── */
+.cp-layout { display: flex; flex-direction: column; gap: 12px; width: 100%; max-width: 640px; margin: 0 auto; padding: 10px 12px 24px; }
+.cp-courtcol { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 6px; align-items: center; }
+.cp-sidecol { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
 @media (min-width: 900px) {
-  .cp-layout { flex-direction: row; align-items: flex-start; max-width: 1120px; gap: 18px; }
-  .cp-courtcol { flex: 1 1 56%; }
-  .cp-sidecol { flex: 1 1 40%; max-width: 440px; }
+  .cp-layout { flex-direction: row; align-items: flex-start; max-width: 1180px; gap: 18px; }
+  .cp-courtcol { flex: 0 1 auto; }
+  .cp-sidecol { flex: 1 1 420px; max-width: 480px; }
 }
 
-/* ── Court: angled for depth. The browser maps taps through the transform. ── */
-.cp-court-tilt {
-  perspective: 1300px;
-  perspective-origin: 50% 100%;
-  margin: 0 auto;
-  max-width: 560px;
-}
+/* ── Court: flat and sharp. No 3D transform, no filter on text. Sized so names render >= 14 px. ── */
 .cp-court-svg {
   display: block;
-  width: 100%;
+  width: min(100%, 580px);
   height: auto;
-  max-height: calc(100dvh - 175px);
-  transform: rotateX(9deg);
-  transform-origin: 50% 100%;
+  max-height: calc(100dvh - 168px);
+  aspect-ratio: 340 / 552;
+}
+@media (max-width: 899px) {
+  /* Portrait: keep the instruction and its button on screen without scrolling. */
+  .cp-court-svg { max-height: 60dvh; width: auto; }
+}
+@media (min-width: 900px) {
+  .cp-court-svg { width: auto; height: calc(100dvh - 168px); max-height: none; min-height: 600px; }
 }
 
 /* ── Bench sheet: bottom sheet on narrow screens, docked right on landscape tablets ── */
 .cp-scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5); z-index: 49; }
-.cp-sheet {
-  position: fixed; left: 0; right: 0; bottom: 0;
-  max-height: 70vh;
-  border-radius: 16px 16px 0 0;
-}
+.cp-sheet { position: fixed; left: 0; right: 0; bottom: 0; max-height: 78vh; border-radius: 16px 16px 0 0; }
 @media (min-width: 900px) {
   .cp-scrim { display: none; }
-  .cp-sheet {
-    left: auto; right: 0; top: 64px; bottom: 0;
-    width: 400px; max-height: none;
-    border-radius: 0; border-left: 1.5px solid #1e293b; border-top: none;
-  }
+  .cp-sheet { left: auto; right: 0; top: 0; bottom: 0; width: 440px; max-height: none; border-radius: 0; border-left: 1.5px solid #1e293b; border-top: none; }
 }
 
-/* ── Score pop ── */
-@keyframes cp-pop { 0% { transform: scale(1); } 40% { transform: scale(1.35); } 100% { transform: scale(1); } }
+@keyframes cp-pop { 0% { transform: scale(1); } 40% { transform: scale(1.3); } 100% { transform: scale(1); } }
 .cp-pop { display: inline-block; animation: cp-pop 0.6s ease-out both; }
 
-/* Respect reduced motion everywhere in the page chrome. */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-  }
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
