@@ -6,7 +6,7 @@ import { profile, RATINGS, BENCH_INFO, type Lineup } from "./roster";
 import { resolve, diceFor, winChance, ZONE_KEYS, seedForPossession, type Setup, type ZoneKey } from "./rallySim";
 import { applySwap, chooseMobSub, describeSub } from "./bench";
 import { planRally, scoreAfter, SCORE_BASE } from "./rally";
-import { buildLegs, viewAt, totalTime, stageOf, T_WINDUP } from "./rallyView";
+import { buildLegs, viewAt, totalTime, landTime, reboundStreak, stageOf, T_WINDUP } from "./rallyView";
 import { serviceSpot, behindEndLine, cell, feet, COURT_TOP, COURT_BOTTOM, COL_W } from "./geometry";
 import { AWAY_SNAPSHOT, HOME_SNAPSHOT_LINEUP } from "./fixtureLineups";
 
@@ -305,5 +305,89 @@ describe("layout: ghosts, servers, benches and the impact spot", () => {
         }
       }
     }
+  });
+});
+// -- A blocked counterattack ends on the hitter's own floor ------------------
+describe("a blocked counterattack: the block turns the ball back onto the hitter's floor", () => {
+  const mobPlan = chooseMobSub("away", "slot4", applySwap(H, 4, "p_A"), "x")!;
+  const preview = planRally("away", "slot4", applySwap(H, 4, "p_A"), applySwap(A, mobPlan.slot, mobPlan.pid));
+  const onSide = (side: "home" | "away", y: number) => (side === "away" ? y < G.NET_Y : y > G.NET_Y);
+
+  it("Passer A preview: same seed, odds and winner, now told as a Home block", () => {
+    expect(preview.seed).toBe("cp2:away:slot4:6");
+    expect(preview.winner).toBe("home");
+    expect(preview.final).toBe("stopped");
+    expect(Math.round(preview.winChance * 100)).toBe(51);
+    expect(preview.label).toBe("BLOCK");
+    expect(preview.description.startsWith("Home blocks the counterattack.")).toBe(true);
+    const last = preview.chips[preview.chips.length - 1]!;
+    expect(last.phase).toBe("Block");
+    expect(last.text).toBe("Jordan S3 blocks Okafor's counterattack.");
+    expect(last.good).toBe(true);
+  });
+
+  it("Okafor swings from the Mob side, Home's front-row ghost meets it at the tape, and it lands on the Mob floor", () => {
+    const legs = buildLegs(preview);
+    const counter = legs[legs.length - 2]!, block = legs[legs.length - 1]!;
+    expect(counter.kind).toBe("counter");
+    expect(counter.actors["away-3"]).toBe("windup");               // Okafor
+    expect(counter.from.y).toBeLessThan(G.NET_Y);                  // hit from the Mob side
+    expect(block.kind).toBe("block");
+    expect(block.end).toBe("floor");
+    expect(block.actors["home-3"]).toBe("block");                  // front row, across the net
+    expect(Math.abs(block.from.y - G.NET_Y)).toBeLessThanOrEqual(4); // contact at the net
+    expect(block.to.y).toBeLessThan(G.NET_Y);                      // Mob floor
+    const v = viewAt(preview, legs, totalTime(legs));
+    expect(v.fxAt).toEqual(block.to);                              // the effect plays where it lands
+    expect(v.ball.y).toBeLessThan(G.NET_Y);
+    expect(v.blockAt).toEqual(block.from);
+    expect(v.actors["home-3"]!.lift).toBeLessThan(0);              // reaching up to the net
+  });
+
+  it("every blocked counter, either side serving: the ball reverses at the net and never shows on the blocker's floor", () => {
+    let seen = 0;
+    for (const s of ["away", "home"] as const) for (const z of ZONE_KEYS) {
+      for (const h of [H, applySwap(H, 4, "p_A"), applySwap(H, 2, "p_B")]) {
+        for (const a of [A, applySwap(A, 6, "o_DEF"), applySwap(A, 4, "o_HIT")]) {
+          const p = planRally(s, z, h, a);
+          if (p.final !== "stopped") continue;
+          seen++;
+          const R = s === "away" ? "home" : "away";
+          const legs = buildLegs(p);
+          const counter = legs[legs.length - 2]!, block = legs[legs.length - 1]!;
+          expect(block.kind).toBe("block");
+          // direction change at contact: toward the blocker's side, then back toward the hitter's
+          expect(Math.sign(counter.to.y - counter.from.y)).toBe(-Math.sign(block.to.y - block.from.y));
+          expect(onSide(s, block.to.y), `${s} ${z} lands on ${s}'s floor`).toBe(true);
+          const start = T_WINDUP + legs.slice(0, -2).reduce((x, l) => x + l.dur, 0);
+          for (let t = start; t <= totalTime(legs); t += 10) {
+            const v = viewAt(p, legs, t);
+            expect(onSide(R, v.shadow.y), `${s} ${z} t=${t}: ball over the blocker's floor`).toBe(false);
+          }
+          expect(viewAt(p, legs, landTime(legs)).ball).toEqual(block.to); // reveal time = landing
+          // the still streak stays clear of every name and note
+          const k = reboundStreak(block.from, block.to);
+          for (const side of ["home", "away"] as const) for (const slot of [1, 2, 3, 4, 5, 6] as const) {
+            const c = G.cell(side, slot), cx = c.x + c.w / 2;
+            const name = { left: cx - 26, right: cx + 26, top: c.y + G.NAME_Y - 13, bottom: c.y + G.NOTE_Y + 3 };
+            for (let i = 0; i <= 20; i++) {
+              const x = k.from.x + (k.to.x - k.from.x) * (i / 20), y = k.from.y + (k.to.y - k.from.y) * (i / 20);
+              expect(x > name.left && x < name.right && y > name.top && y < name.bottom, `${s} ${z}: streak crosses ${side} ${slot} name`).toBe(false);
+            }
+          }
+        }
+      }
+    }
+    expect(seen).toBeGreaterThan(0);
+  });
+
+  it("Hold is unchanged: Casey is stuffed and the ball lands on the Home floor", () => {
+    const hold = planRally("away", "slot4", H, applySwap(A, chooseMobSub("away", "slot4", H, "x")!.slot, chooseMobSub("away", "slot4", H, "x")!.pid));
+    expect(hold.winner).toBe("away");
+    expect(hold.final).toBe("stuff");
+    expect(hold.label).toBe("STUFFED");
+    const legs = buildLegs(hold);
+    expect(legs[legs.length - 1]!.to.y).toBeGreaterThan(G.NET_Y);
+    expect(viewAt(hold, legs, totalTime(legs)).blockAt).toBeNull();
   });
 });

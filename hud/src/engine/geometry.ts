@@ -58,6 +58,13 @@ export function cell(side: Side, slot: Slot): Cell {
   return { x: AWAY_COL[slot] * COL_W, y: front ? NET_Y - 2 - ROW_H : NET_Y - 2 - 2 * ROW_H, w: COL_W, h: ROW_H };
 }
 
+/**
+ * The front-row slot across the net in the same column: who blocks a front-row hitter.
+ * Home front 4 3 2 faces away front 2 3 4, so the map is its own inverse.
+ */
+export function oppositeFront(slot: Slot): Slot {
+  return ({ 2: 4, 3: 3, 4: 2 } as Partial<Record<Slot, Slot>>)[slot] ?? 3;
+}
 export const centre = (c: Cell): Pt => ({ x: c.x + c.w / 2, y: c.y + c.h / 2 });
 /** Where a player's feet are: where a ball meets the floor. */
 export const feet = (side: Side, slot: Slot): Pt => { const c = cell(side, slot); return { x: c.x + c.w / 2, y: c.y + FEET_Y }; };

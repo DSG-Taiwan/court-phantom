@@ -24,6 +24,8 @@ const ARMS: Record<GhostPose, [string, string]> = {
   impact: ["M5 26 Q -6 24 -9 33", "M35 26 Q 46 24 49 33"],
   windup: ["M4 28 Q -1 33 3 38", "M35 26 Q 44 12 36 1"],
   follow: ["M4 28 Q -1 33 3 38", "M35 28 Q 42 35 36 41"],
+  // both hands straight up and together over the head: a block at the net
+  block:  ["M7 24 Q 5 10 11 -4", "M33 24 Q 35 10 29 -4"],
 };
 
 const TEAM = {
@@ -80,7 +82,7 @@ export const GhostFigure: React.FC<GhostFigureProps> = ({
             <path d="M24 17 L 30 23 M30 17 L 24 23" stroke="#0b1020" strokeWidth={1.8} strokeLinecap="round" />
             <ellipse cx={20} cy={31} rx={4} ry={3.4} fill="#0b1020" />
           </>
-        ) : pose === "save" ? (
+        ) : pose === "save" || pose === "block" ? (
           <>
             <path d="M10 21 Q 13 16 16 21" stroke="#0b1020" strokeWidth={1.8} fill="none" strokeLinecap="round" />
             <path d="M24 21 Q 27 16 30 21" stroke="#0b1020" strokeWidth={1.8} fill="none" strokeLinecap="round" />

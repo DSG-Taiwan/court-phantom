@@ -225,7 +225,8 @@ for (const vp of VIEWPORTS) {
     expect((await readability(page)).labelOverNames, "impact covers a ghost or name").toBe(0);
     expect(withA.verdict).toBe("home");
     expect(withA.point).toContain("Point to Home");
-    await expect(page.getByTestId("rally-label")).toHaveText("STOPPED");
+    await expect(page.getByTestId("rally-label")).toHaveText("BLOCK");
+    await expect(page.getByTestId("rally-line")).toContainText("Home blocks the counterattack.");
     expect(`${withA.home}-${withA.away}`).toBe("13-11");
     expect(await page.getByTestId("court").getAttribute("data-seed")).toBe("cp2:away:slot4:6");   // same serve, same dice
     expect(withA.seed).toContain("cp2:away:slot4:6");
@@ -372,6 +373,13 @@ for (const vp of TABLETS) {
   });
 }
 
+async function previewPasserA(page: Page) {
+  await page.getByTestId("replay-with-sub").click();
+  await sheet(page).getByTestId("subcard-p_A").getByTestId("preview-sub").click();
+  await sheet(page).getByTestId("subcard-p_A").getByTestId("run-preview").click();
+  await waitDone(page);
+  return { ...(await result(page)), label: await page.getByTestId("rally-label").innerText(), side: await endingSide(page) };
+}
 // ═══ F. Reduced motion: same result, drawn as a still ═══
 for (const vp of TABLETS) {
   test(`[${vp.name}] reduced motion gives the same result as the animation`, async () => {
@@ -380,6 +388,8 @@ for (const vp of TABLETS) {
     await a.page.getByTestId("run-rally").click();
     await waitDone(a.page);
     const animated = await result(a.page);
+    const animatedHoldSide = await endingSide(a.page);
+    const animatedBlock = await previewPasserA(a.page);
     await a.browser.close();
     const { browser, page } = await open(vp, { reducedMotion: "reduce" });
     await expect(page.locator("svg defs style")).toHaveCount(0);
@@ -391,7 +401,14 @@ for (const vp of TABLETS) {
     await waitDone(page);
     expect(Date.now() - t0).toBeLessThan(1500);
     expect(await result(page)).toEqual(animated);
+    expect(await endingSide(page)).toEqual(animatedHoldSide);
     await shot(page, vp, "13-reduced-motion-result");
+    // the Passer A block: same result, same landing side, drawn as a still with the rebound marked
+    const stillBlock = await previewPasserA(page);
+    expect(stillBlock).toEqual(animatedBlock);
+    expect(stillBlock.side).toEqual({ fx: "mob", ball: "mob" });
+    await expect(page.getByTestId("block-rebound")).toHaveCount(1);
+    await shot(page, vp, "13b-reduced-motion-block");
     await browser.close();
   });
 }
@@ -417,7 +434,7 @@ for (const vp of VIEWPORTS) {
     await browser.close();
   });
 }
-// ═══ H. Capture acceptance: setup / STOPPED / post-sub, bench never jumps, ghosts clear the end lines ═══
+// ═══ H. Capture acceptance: setup / Hold stuffed / Passer A block / post-sub, bench never jumps, ghosts clear the end lines ═══
 async function benchBoxes(page: Page, side: "home" | "away") {
   return page.evaluate((s) => [0, 1].map((i) => {
     const g = document.querySelector(`[data-testid=bench-slot-${s}-${i}]`)!;
@@ -447,8 +464,43 @@ async function endLineCheck(page: Page, ms: number) {
   }, ms);
 }
 
+/**
+ * Starts sampling the court every animation frame, runs `go`, and returns the samples once the rally is done.
+ * Positions are in court (viewBox) units, so the net is at the same y on every viewport.
+ */
+async function watchRally(page: Page, go: () => Promise<void>) {
+  const samples = page.evaluate(() => new Promise<{ stage: string; leg: number; ballY: number; card: boolean; t: number }[]>((done) => {
+    const out: { stage: string; leg: number; ballY: number; card: boolean; t: number }[] = [];
+    const t0 = performance.now();
+    let doneAt = 0;
+    const tick = () => {
+      const c = document.querySelector("[data-testid=court]")!;
+      const stage = c.getAttribute("data-rally-stage") ?? "idle";
+      out.push({ stage, leg: Number(c.getAttribute("data-leg") ?? -1), ballY: Number(c.getAttribute("data-ball-y") ?? NaN),
+        card: !!document.querySelector("[data-testid=rally-card]"), t: performance.now() - t0 });
+      if (stage === "done" && !doneAt) doneAt = performance.now();
+      if ((doneAt && performance.now() - doneAt > 200) || performance.now() - t0 > 12000) return done(out);
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }));
+  await go();
+  return samples;
+}
+/** Where the ending sits on screen, relative to the net tape. */
+async function endingSide(page: Page) {
+  return page.evaluate(() => {
+    const net = document.querySelector("[data-testid=net]")!.getBoundingClientRect();
+    const fx = document.querySelector("[data-testid^=fx-]")!.getBoundingClientRect();
+    const ball = document.querySelector("[data-testid=rally-ball]")!.getBoundingClientRect();
+    const netY = (net.top + net.bottom) / 2;
+    const side = (y: number) => (y < netY ? "mob" : "home");
+    return { fx: side((fx.top + fx.bottom) / 2), ball: side((ball.top + ball.bottom) / 2) };
+  });
+}
+
 for (const vp of VIEWPORTS) {
-  test(`[${vp.name}] capture states: initial setup, STOPPED, post-sub; bench steady; ghosts inside the end lines`, async () => {
+  test(`[${vp.name}] capture states: initial setup, Hold stuffed, Passer A block, post-sub; bench steady; ghosts inside the end lines`, async () => {
     const { browser, page } = await open(vp);
     await zoneBtn(page, 4).click();
     // the net, the perimeter and the attack lines are drawn; no interior grid or nameplates (checked in A)
@@ -478,22 +530,47 @@ for (const vp of VIEWPORTS) {
     const homeBefore = await benchBoxes(page, "home");
     await shot(page, vp, "20-initial-serve-setup");
 
-    // Hold, then replay with Passer A: STOPPED in the result panel, nothing written on the court
+    // Hold, then replay with Passer A: BLOCK in the result panel, nothing written on the court
     await page.getByTestId("run-rally").click();
     await waitDone(page);
+    // Hold loses: Casey is stuffed, the ball and the impact are on the Home floor
+    await expect(page.getByTestId("rally-label")).toHaveText("STUFFED");
+    expect(await endingSide(page)).toEqual({ fx: "home", ball: "home" });
+    const subsBefore = await page.getByTestId("subs-home").textContent();
     const afterMobSub = await benchBoxes(page, "away");
     expect(afterMobSub.map((b) => [b.x, b.y])).toEqual(before.map((b) => [b.x, b.y]));    // no jump
     expect(afterMobSub[1]).toMatchObject({ player: "o_S6", state: "out" });                 // Müller takes Vega's slot
     await page.getByTestId("replay-with-sub").click();
     await sheet(page).getByTestId("subcard-p_A").getByTestId("preview-sub").click();
-    await sheet(page).getByTestId("subcard-p_A").getByTestId("run-preview").click();
+    const flight = await watchRally(page, () => sheet(page).getByTestId("subcard-p_A").getByTestId("run-preview").click());
     await waitDone(page);
-    await expect(page.getByTestId("rally-label")).toHaveText("STOPPED");
-    await expect(page.locator("svg text", { hasText: "STOPPED" })).toHaveCount(0);
+    await expect(page.getByTestId("rally-label")).toHaveText("BLOCK");
+    await expect(page.getByTestId("rally-line")).toContainText("Home blocks the counterattack.");
+    await expect(page.getByTestId("rally-point")).toContainText("Point to Home");
+    await expect(page.getByTestId("rally-chips")).toContainText("Jordan S3 blocks Okafor's counterattack.");
+    await expect(page.locator("svg text", { hasText: /\bBLOCK\b/ })).toHaveCount(0);   // case-sensitive: the label word, not "block" in a bench note
+    // Passer A wins: Okafor's counter is blocked back onto the Mob floor; the effect is where it lands
+    expect(await endingSide(page)).toEqual({ fx: "mob", ball: "mob" });
+    await expect(page.getByTestId("block-rebound")).toHaveCount(1);
+    const NET = 298;
+    const lastLeg = Math.max(...flight.map((f) => f.leg));
+    const ending = flight.filter((f) => f.leg >= lastLeg - 1 && Number.isFinite(f.ballY));
+    expect(ending.length, "frames sampled in the counter and block legs").toBeGreaterThan(5);
+    expect(ending.filter((f) => f.ballY > NET).map((f) => f.ballY), "ball over the Home floor after Okafor's swing").toEqual([]);
+    expect(flight.filter((f) => f.leg === lastLeg && (f.stage === "rally")).length, "frames of the rebound off the block").toBeGreaterThan(2);
+    // the result is revealed when the ball lands, not before
+    expect(flight.filter((f) => f.card && (f.stage === "windup" || f.stage === "flight" || f.stage === "rally")).length, "result shown in flight").toBe(0);
+    const landed = flight.find((f) => f.stage === "react" || f.stage === "done")!;
+    const shown = flight.find((f) => f.card);
+    expect(shown, "result shown").toBeTruthy();
+    expect(shown!.t - landed.t, "result shown soon after landing").toBeLessThan(250);
+    expect(await page.getByTestId("subs-home").textContent()).toBe(subsBefore);
+    const after = await result(page);
+    expect(`${after.home}-${after.away}`, "one point for Home, from the base score").toBe("13-11");
     const r = await readability(page);
     expect(r.labelOverNames, "impact effect touches a ghost or name").toBe(0);
     expect(r.courtWords).toBe(0);
-    await shot(page, vp, "21-stopped-result");
+    await shot(page, vp, "21-block-result");
 
     // confirm the last sub: post-sub lineup, both benches keep their footprint
     await page.getByTestId("action-bar").getByTestId("confirm-sub").click();

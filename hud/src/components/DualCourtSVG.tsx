@@ -3,7 +3,7 @@
  *
  * Drawn: the perimeter, two subtle attack lines, a slim net (mesh, white tape, posts), the ghosts and
  * their names. No interior grid, no boxed nameplates, and no words on the court during a rally:
- * the result label (STOPPED, KILL, ...) lives in the result panel.
+ * the result label (BLOCK, KILL, ...) lives in the result panel.
  *
  * A ring at a player's feet carries the state:
  *   target     orange ring        where the serve will land
@@ -21,7 +21,7 @@ import type { Slot } from "../engine/types";
 import type { Side } from "../engine/roster";
 import type { TeamSnapshot } from "../engine/dualMatch";
 import type { RallyPlan } from "../engine/rally";
-import { buildLegs, viewAt, totalTime, key, type RallyView } from "../engine/rallyView";
+import { buildLegs, viewAt, totalTime, landTime, reboundStreak, key, type RallyView } from "../engine/rallyView";
 import { useRallyElapsed } from "../hooks/useRallyElapsed";
 import { GhostFigure, type GhostTone } from "./GhostFigure";
 import {
@@ -200,7 +200,7 @@ export function DualCourtSVG({
 }: DualCourtProps) {
   const legs = rally?.active ? buildLegs(rally.plan) : null;
   const total = legs ? totalTime(legs) : 0;
-  const elapsed = useRallyElapsed(rally?.runId ?? 0, !!rally?.active, rm, total, onRallyDone ?? (() => {}));
+  const elapsed = useRallyElapsed(rally?.runId ?? 0, !!rally?.active, rm, total, onRallyDone ?? (() => {}), legs ? landTime(legs) : total);
   const view = rally && legs ? viewAt(rally.plan, legs, elapsed) : null;
   const stage = view ? view.stage : "idle";
   const hand = serviceSpot(serving).hand;
@@ -259,7 +259,12 @@ export function DualCourtSVG({
       data-landing-x={legs ? legs[0]!.to.x.toFixed(1) : undefined}
       data-landing-y={legs ? legs[0]!.to.y.toFixed(1) : undefined}
       data-flight-p={view ? view.flightP.toFixed(3) : undefined}
-      data-leg={view ? view.legIndex : undefined}>
+      data-leg={view ? view.legIndex : undefined}
+      data-ball-x={view?.showBall ? view.ball.x.toFixed(1) : undefined}
+      data-ball-y={view?.showBall ? view.ball.y.toFixed(1) : undefined}
+      data-fx-x={view ? view.fxAt.x.toFixed(1) : undefined}
+      data-fx-y={view ? view.fxAt.y.toFixed(1) : undefined}
+      data-block-y={view?.blockAt ? view.blockAt.y.toFixed(1) : undefined}>
       <defs>
         <filter id="ball-glow" x="-50%" y="-50%" width="200%" height="200%">
           <feGaussianBlur stdDeviation="2.4" />
@@ -304,6 +309,20 @@ export function DualCourtSVG({
           {stage === "flight" && (
             <path d={serveD} fill="none" stroke="#ffedd5" strokeWidth={1.6} opacity={0.75} pathLength={100}
               strokeDasharray={`${view.trailP * 100} 100`} data-testid="serve-trail" />
+          )}
+          {(stage === "react" || stage === "done") && view.blockAt && (
+            // after a block, a short streak on the rebound line into the landing: the still frame
+            // (and reduced motion) shows where the ball went without following the flight
+            (() => { const k = reboundStreak(view.blockAt, view.fxAt); return (
+              <line data-testid="block-rebound" x1={k.from.x} y1={k.from.y} x2={k.to.x} y2={k.to.y}
+                stroke="#67e8f9" strokeWidth={1.6} strokeDasharray="3 3" strokeLinecap="round" opacity={0.6} />
+            ); })()
+          )}
+          {view.blockFlash > 0 && view.blockAt && (
+            <g data-testid="block-contact" opacity={view.blockFlash}>
+              <circle cx={view.blockAt.x} cy={view.blockAt.y} r={6 + 8 * (1 - view.blockFlash)} fill="none" stroke="#67e8f9" strokeWidth={2.2} />
+              <line x1={view.blockAt.x - 12} y1={view.blockAt.y} x2={view.blockAt.x + 12} y2={view.blockAt.y} stroke="#e0f2fe" strokeWidth={2} strokeLinecap="round" />
+            </g>
           )}
           {(stage === "react" || stage === "done") && <FinishFx view={view} plan={rally.plan} />}
           {view.showBall && <ellipse cx={view.shadow.x} cy={view.shadow.y + 3} rx={view.ballR * 1.4} ry={view.ballR * 0.5} fill="#000" opacity={0.4 * view.ballOpacity} />}

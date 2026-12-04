@@ -13,6 +13,7 @@ import {
   type FinalKind, type RallyEvent, type RallyResult, type Setup, type ZoneKey,
 } from "./rallySim";
 import { HOME_PLAYER_NAMES, AWAY_PLAYER_NAMES, TEAM_NAME } from "./fixture2";
+import { oppositeFront } from "./geometry";
 
 export type Score = { home: number; away: number };
 /** Score at the start of this possession. Seeded, simulation only. */
@@ -40,7 +41,7 @@ export interface RallyPlan {
 }
 
 const LABEL: Record<FinalKind, string> = {
-  ace: "ACE", kill: "KILL", stuff: "STUFFED", floor: "FLOOR", counter: "COUNTER", stopped: "STOPPED",
+  ace: "ACE", kill: "KILL", stuff: "STUFFED", floor: "FLOOR", counter: "COUNTER", stopped: "BLOCK",
 };
 
 export function planRally(serving: Side, zone: ZoneKey, home: Lineup, away: Lineup): RallyPlan {
@@ -74,8 +75,9 @@ export function planRally(serving: Side, zone: ZoneKey, home: Lineup, away: Line
       case "kill": return `Kill for ${s2(R)}. ${lastName} beats the block.`;
       case "stuff": return `Stuffed. ${subj(S)} ${v(S, "block")} ${nm(R, atk)}.`;
       case "floor": return `${subj(R)} ${v(R, "win")} it. ${lastName} cannot dig the hard-driven ball.`;
-      case "counter": return `${subj(S)} ${v(S, "dig")} it up and ${v(S, "win")} the counter-attack.`;
-      case "stopped": return `${subj(S)} ${v(S, "dig")} it up, but ${sub(R)} ${v(R, "stop")} the counter-attack.`;
+      case "counter": return `${subj(S)} ${v(S, "dig")} it up and ${v(S, "win")} the counterattack.`;
+      // The ghost across the net from the hitter blocks it (the same ghost the court animates).
+      case "stopped": return `${sub(R)} ${v(R, "block")} the counterattack. ${nm(R, oppositeFront(last.slot))} turns ${lastName}'s swing back onto ${team(S)}'s floor.`;
     }
   })();  const rnd = mulberry32(hashSeed(seed));
   const landing = { dx: Math.round((rnd() - 0.5) * 14), dy: Math.round((rnd() - 0.5) * 8) };
@@ -114,11 +116,9 @@ function chipFor(
       text: e.result === "up" ? `${who} digs it up.` : `${who} cannot dig it. It hits the floor.`,
       good: homeGood(e.side, e.result === "up"),
     };
-    case "counter": return {
-      phase: "Counter",
-      text: e.result === "scored" ? `${who} wins the counter-attack.` : `${who}'s counter-attack is stopped.`,
-      good: homeGood(e.side, e.result === "scored"),
-    };
+    case "counter": return e.result === "scored"
+      ? { phase: "Counter", text: `${who} wins the counterattack.`, good: homeGood(e.side, true) }
+      : { phase: "Block", text: `${nm(other(e.side), oppositeFront(e.slot))} blocks ${who}'s counterattack.`, good: homeGood(e.side, false) };
   }
 }
 

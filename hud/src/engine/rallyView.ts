@@ -11,17 +11,22 @@ import type { Side } from "./roster";
 import { profile } from "./roster";
 import { other } from "./rallySim";
 import type { RallyPlan } from "./rally";
-import { contact, feet, floorGap, serviceSpot, NET_Y, SAVE_LIFT, type Pt } from "./geometry";
+import { contact, feet, floorGap, oppositeFront, serviceSpot, NET_Y, SAVE_LIFT, type Pt } from "./geometry";
 
 export const T_WINDUP = 500;
 export const T_REACT = 800;
 
 export type RallyStage = "idle" | "windup" | "flight" | "rally" | "react" | "done";
-export type GhostPose = "idle" | "windup" | "follow" | "brace" | "save" | "impact";
+export type GhostPose = "idle" | "windup" | "follow" | "brace" | "save" | "impact" | "block";
+/** A blocker reaches toward the net by this much, so the hands meet the ball at the tape. */
+export const BLOCK_LIFT = 8;
 
 export interface Leg {
-  kind: "serve" | "pass" | "set" | "attack" | "dig" | "counter" | "die";
+  kind: "serve" | "pass" | "set" | "attack" | "dig" | "counter" | "block" | "die";
   from: Pt; to: Pt; arc: number; dur: number;
+  /** Timing curve. Default "smooth" eases in and out. A spike into a block arrives at full speed
+   *  ("linear") and the rebound leaves the hands fast ("out"), so the turn at the net reads as a hit. */
+  ease?: "smooth" | "linear" | "out";
   end: "carry" | "floor" | "die";
   /** Ghost poses while this leg is in the air. Keys are `${side}-${slot}`. */
   actors: Record<string, GhostPose>;
@@ -81,8 +86,16 @@ export function buildLegs(plan: RallyPlan): Leg[] {
         legs.push({ kind: "counter", from: ch, to: floorGap(feet(R, 5)), arc: 14, dur: 420, end: "floor",
           actors: { [key(S, pS.hitterSlot)]: "windup", [key(R, 5)]: "impact" } });
       } else {
-        legs.push({ kind: "counter", from: ch, to: contact(R, pR.diggerSlot), arc: 14, dur: 420, end: "carry",
-          actors: { [key(S, pS.hitterSlot)]: "windup", [key(R, pR.diggerSlot)]: "save" } });
+        // Blocked: the hitter swings from their own side, the ghost across the net reaches over the
+        // tape and turns the ball straight back down onto the hitter's floor.
+        const bSlot = oppositeFront(pS.hitterSlot);
+        const towardR = R === "home" ? 1 : -1;
+        const meet = { x: contact(R, bSlot).x, y: NET_Y - towardR * 3 };
+        const down = floorGap({ x: meet.x, y: NET_Y - towardR * 40 });
+        legs.push({ kind: "counter", from: ch, to: meet, arc: 10, dur: 340, end: "carry", ease: "linear",
+          actors: { [key(S, pS.hitterSlot)]: "windup", [key(R, bSlot)]: "block" } });
+        legs.push({ kind: "block", from: meet, to: down, arc: 8, dur: 380, end: "floor", ease: "out",
+          actors: { [key(R, bSlot)]: "block", [key(S, pS.hitterSlot)]: "impact" } });
       }
     }
   }
@@ -90,7 +103,9 @@ export function buildLegs(plan: RallyPlan): Leg[] {
 }
 
 export const legsTime = (legs: Leg[]) => legs.reduce((a, l) => a + l.dur, 0);
-export const totalTime = (legs: Leg[]) => T_WINDUP + legsTime(legs) + T_REACT;
+/** When the ball meets the floor. The result is revealed here; the finish effect plays on for T_REACT. */
+export const landTime = (legs: Leg[]) => T_WINDUP + legsTime(legs);
+export const totalTime = (legs: Leg[]) => landTime(legs) + T_REACT;
 
 export interface ActorView { pose: GhostPose; lift: number; shake: number }
 export interface RallyView {
@@ -102,10 +117,22 @@ export interface RallyView {
   trailP: number;
   /** 0..1 progress of the finish effect, and where it plays. */
   fxQ: number; fxAt: Pt;
+  /** Where a block met the ball (null when the rally did not end on a block), and 0..1 of the contact flash. */
+  blockAt: Pt | null; blockFlash: number;
   legIndex: number;
   actors: Record<string, ActorView>;
 }
 
+/**
+ * The still mark of a block: a short streak back from the landing toward the hands at the net.
+ * It covers only the last part of the rebound, so it stays above the hitter's name.
+ */
+export function reboundStreak(blockAt: Pt, landAt: Pt): { from: Pt; to: Pt } {
+  const k = 0.4;
+  return { from: { x: landAt.x + (blockAt.x - landAt.x) * k, y: landAt.y + (blockAt.y - landAt.y) * k }, to: landAt };
+}
+/** The finish effect plays where the ball actually lands. Floor legs already end on a clear spot. */
+const fxOf = (last: Leg): Pt => (last.kind === "block" ? last.to : floorGap(last.to));
 const smooth = (p: number) => p * p * (3 - 2 * p);
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
@@ -118,10 +145,14 @@ export function stageOf(legs: Leg[], elapsed: number | null): RallyStage {
   return elapsed < T_WINDUP + legs[0]!.dur ? "flight" : "rally";
 }
 
+const liftOf = (k: string, pose: GhostPose) =>
+  pose === "save" ? -SAVE_LIFT : pose === "block" ? (k.startsWith("home") ? -BLOCK_LIFT : BLOCK_LIFT) : 0;
 const actorsOf = (poses: Record<string, GhostPose>, shakeAmp: number, t: number): Record<string, ActorView> =>
   Object.fromEntries(Object.entries(poses).map(([k, pose]) => [k, {
-    pose, lift: pose === "save" ? -SAVE_LIFT : 0, shake: pose === "impact" ? Math.sin(t * 0.05) * shakeAmp : 0,
+    pose, lift: liftOf(k, pose), shake: pose === "impact" ? Math.sin(t * 0.05) * shakeAmp : 0,
   }]));
+const ease = (leg: Leg, p: number) =>
+  leg.ease === "linear" ? p : leg.ease === "out" ? 1 - (1 - p) * (1 - p) : smooth(p);
 
 export function viewAt(plan: RallyPlan, legs: Leg[], elapsed: number | null): RallyView {
   const stage = stageOf(legs, elapsed);
@@ -130,7 +161,8 @@ export function viewAt(plan: RallyPlan, legs: Leg[], elapsed: number | null): Ra
   const last = legs[legs.length - 1]!;
   const base: RallyView = {
     stage, showBall: false, ball: hand, ballR: 5, ballOpacity: 1, shadow: hand,
-    flightP: 0, trailP: 1, fxQ: 0, fxAt: floorGap(last.to), legIndex: -1, actors: {},
+    flightP: 0, trailP: 1, fxQ: 0, fxAt: fxOf(last), blockAt: last.kind === "block" ? last.from : null, blockFlash: 0,
+    legIndex: -1, actors: {},
   };
   if (stage === "idle" || elapsed === null) return base;
   const e = Math.max(0, elapsed);
@@ -144,10 +176,10 @@ export function viewAt(plan: RallyPlan, legs: Leg[], elapsed: number | null): Ra
   }
 
   const into = e - T_WINDUP;
-  let acc = 0, idx = legs.length - 1, t = 1;
+  let acc = 0, idx = legs.length - 1, t = 1, raw = 1;
   if (stage === "flight" || stage === "rally") {
     for (let i = 0; i < legs.length; i++) {
-      if (into < acc + legs[i]!.dur) { idx = i; t = smooth(clamp01((into - acc) / legs[i]!.dur)); break; }
+      if (into < acc + legs[i]!.dur) { idx = i; raw = clamp01((into - acc) / legs[i]!.dur); t = ease(legs[i]!, raw); break; }
       acc += legs[i]!.dur;
     }
   }
@@ -162,7 +194,8 @@ export function viewAt(plan: RallyPlan, legs: Leg[], elapsed: number | null): Ra
     ...base, stage, showBall: true,
     ball: { x: gx, y: gy - arcY }, ballR: 5 + (leg.arc / 70) * 3 * Math.sin(Math.PI * t) + (idx === 0 ? 0 : 0.5),
     ballOpacity: dying ? 1 - 0.75 * q : 1, shadow: { x: gx, y: gy },
-    flightP: serveP, trailP: serveP, fxQ: q, fxAt: floorGap(last.to), legIndex: idx,
+    flightP: serveP, trailP: serveP, fxQ: q, fxAt: fxOf(last),
+    blockFlash: leg.kind === "block" && (stage === "flight" || stage === "rally") ? 1 - clamp01(raw / 0.5) : 0, legIndex: idx,
     actors: actorsOf(leg.actors, stage === "done" ? 0 : 2.5 * (1 - q), e),
   };
 }
