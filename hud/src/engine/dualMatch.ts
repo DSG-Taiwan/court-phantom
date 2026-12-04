@@ -105,7 +105,8 @@ export class DualMatchState {
     const ms = side === "home" ? this.home : this.away;
     const outgoing = ms.lineup[slot];
     // Filter candidates to those proposing this slot
-    const forSlot = candidates.filter((c) => c.proposed_slot === slot);
+    // The outgoing player is whoever is on court at that slot right now.
+    const forSlot = candidates.filter((c) => c.proposed_slot === slot).map((c) => ({ ...c, outgoing }));
     const results = buildResultSet(ms, forSlot);
     return { side, slot, outgoing, results };
   }

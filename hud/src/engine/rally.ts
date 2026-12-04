@@ -1,126 +1,123 @@
 /**
- * Court Phantom — rally model (pure, no React, no I/O).
+ * Court Phantom — rally plan (pure): the verdict, the one-line result, the why, and the
+ * seeded visual details. Everything is derived from the lineups and the fixed possession seed,
+ * so the same setup always gives the same plan, and a replay can never differ.
  *
- * Everything the simulator shows about a rally comes from here, so the same
- * setup always produces the same verdict, the same seeded visual details and
- * the same score. Nothing in this file touches a match, a sub count or storage.
- *
- *   lineupStateOf  — maps (swap chosen?, counter chosen?) to a LineupState.
- *                    Hold + counter is its own state, not the swapped lineup.
- *   planRally      — verdict, finish (save vs impact), seeded jitter, text.
- *   scoreAfter     — score is DERIVED from a fixed base plus this rally's
- *                    point, never accumulated, so a replay cannot award twice.
+ * Score is DERIVED from a fixed base plus this rally's point, never accumulated,
+ * so a replay cannot award a second point.
  */
-
+import { mulberry32, hashSeed } from "./prng";
+import type { Lineup, Side } from "./roster";
 import {
-  ZONE_MATCHUPS, RALLY_OUTCOMES,
-  type LineupState, type ZoneKey, type RallyOutcome,
-} from "./fixture2";
+  resolve, diceFor, winChance, seedForPossession, ZONE_SLOT, ZONE_LABEL, other,
+  type FinalKind, type RallyEvent, type RallyResult, type Setup, type ZoneKey,
+} from "./rallySim";
+import { HOME_PLAYER_NAMES, AWAY_PLAYER_NAMES, TEAM_NAME } from "./fixture2";
 
 export type Score = { home: number; away: number };
 /** Score at the start of this possession. Seeded, simulation only. */
 export const SCORE_BASE: Score = { home: 12, away: 11 };
 
-export function lineupStateOf(swapActive: boolean, counterActive: boolean): LineupState {
-  if (swapActive && counterActive) return "countered";
-  if (swapActive) return "withA";
-  if (counterActive) return "heldCountered";
-  return "base";
+export function scoreAfter(base: Score, winner: Side): Score {
+  return winner === "home" ? { home: base.home + 1, away: base.away } : { home: base.home, away: base.away + 1 };
 }
 
-export function oddsFor(zone: ZoneKey, state: LineupState): number {
-  const z = ZONE_MATCHUPS[zone];
-  switch (state) {
-    case "base": return z.sideOutOdds;
-    case "withA": return z.sideOutWithA;
-    case "heldCountered": return z.sideOutHeldCountered;
-    case "countered": return z.sideOutCountered;
-  }
-}
-
-// ---- seeded randomness -----------------------------------------------------
-
-export function hashSeed(s: string): number {
-  let h = 2166136261 >>> 0;
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i);
-    h = Math.imul(h, 16777619) >>> 0;
-  }
-  return h >>> 0;
-}
-
-export function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-export const seedFor = (zone: ZoneKey, state: LineupState) => `cp1:${zone}:${state}`;
-
-// ---- the plan --------------------------------------------------------------
-
-export type Finish = "save" | "impact";
+export interface PhaseChip { phase: string; text: string; good: boolean }
 
 export interface RallyPlan {
-  seed: string;
-  zone: ZoneKey;
-  state: LineupState;
-  winner: "home" | "away";
-  quality: RallyOutcome["receiveQuality"];
+  seed: string; serving: Side; zone: ZoneKey;
+  setup: Setup; result: RallyResult;
+  winner: Side; final: FinalKind;
   /** Save when we win the point, impact when they do. */
-  finish: Finish;
-  /** Short word shown on the court at the finish. */
+  finish: "save" | "impact";
   label: string;
-  /** One-line verdict. */
-  description: string;
-  /** Why it happened, in plain language. */
+  description: string;   // one line
   why: string;
-  odds: number;
-  /** Seeded landing offset, in court units. */
+  chips: PhaseChip[];
+  winChance: number;     // our chance, an estimate
   landing: { dx: number; dy: number };
-  /** Seeded burst angles in degrees. */
   sparks: number[];
 }
 
-const LABEL: Record<RallyOutcome["receiveQuality"], string> = {
-  perfect: "PERFECT!", good: "SAVE!", poor: "IMPACT", error: "ACE",
-};
-const PHRASE: Record<RallyOutcome["receiveQuality"], string> = {
-  perfect: "delivered a perfect pass",
-  good: "kept the pass playable",
-  poor: "could only manage a weak pass",
-  error: "shanked the pass",
+const LABEL: Record<FinalKind, string> = {
+  ace: "ACE", kill: "KILL", stuff: "STUFFED", floor: "FLOOR", counter: "COUNTER", stopped: "STOPPED",
 };
 
-export function planRally(zone: ZoneKey, state: LineupState, receiverName: string): RallyPlan {
-  const o = RALLY_OUTCOMES[zone][state];
-  const z = ZONE_MATCHUPS[zone];
-  const seed = seedFor(zone, state);
-  const rnd = mulberry32(hashSeed(seed));
-  const landing = { dx: Math.round((rnd() - 0.5) * 14), dy: Math.round((rnd() - 0.5) * 10) };
+export function planRally(serving: Side, zone: ZoneKey, home: Lineup, away: Lineup): RallyPlan {
+  const seed = seedForPossession(serving, zone);
+  const setup: Setup = { serving, zone, home, away, seed };
+  const result = resolve(setup, diceFor(seed));
+  const L = { home, away };
+  const nm = (side: Side, slot: number) => {
+    const id = L[side][slot as 1]!;
+    return (side === "home" ? HOME_PLAYER_NAMES : AWAY_PLAYER_NAMES)[id] ?? id;
+  };
+  const S = serving, R = other(S);
+  const lane = ZONE_LABEL[zone].toLowerCase();
+  const team = (s: Side) => TEAM_NAME[s];
+  const s2 = (s: Side) => (s === "home" ? "us" : TEAM_NAME[s]);
+  const chips: PhaseChip[] = [];
+  const homeGood = (side: Side, good: boolean) => (side === "home" ? good : !good);
+
+  for (const e of result.events) chips.push(chipFor(e, nm, lane, homeGood));
+  const last = result.events[result.events.length - 1]!;
+  const lastName = nm(last.side, last.slot);
+  // "we" for us, "Midnight Mob" for them, with the right verb ending.
+  const subj = (s: Side) => (s === "home" ? "We" : team(s));
+  const sub = (s: Side) => (s === "home" ? "we" : team(s));
+  const v = (s: Side, verb: string) => (s === "home" ? verb : `${verb}s`);
+  const atk = (result.events.find((x) => x.kind === "attack") as { slot: number } | undefined)?.slot ?? 0;
+  const description = ((): string => {
+    switch (result.final) {
+      case "ace": return `Ace for ${s2(S)}. ${nm(R, ZONE_SLOT[zone])} shanks the pass.`;
+      case "kill": return `Kill for ${s2(R)}. ${lastName} beats the block.`;
+      case "stuff": return `Stuffed. ${subj(S)} ${v(S, "block")} ${nm(R, atk)}.`;
+      case "floor": return `${subj(R)} ${v(R, "win")} it. ${lastName} cannot dig the hard-driven ball.`;
+      case "counter": return `${subj(S)} ${v(S, "dig")} it up and ${v(S, "win")} the counter-attack.`;
+      case "stopped": return `${subj(S)} ${v(S, "dig")} it up, but ${sub(R)} ${v(R, "stop")} the counter-attack.`;
+    }
+  })();  const rnd = mulberry32(hashSeed(seed));
+  const landing = { dx: Math.round((rnd() - 0.5) * 14), dy: Math.round((rnd() - 0.5) * 8) };
   const sparks = Array.from({ length: 6 }, (_, i) => Math.round(i * 60 + rnd() * 40));
-  const odds = oddsFor(zone, state);
   return {
-    seed, zone, state,
-    winner: o.winner,
-    quality: o.receiveQuality,
-    finish: o.winner === "home" ? "save" : "impact",
-    label: LABEL[o.receiveQuality],
-    description: o.description,
-    why: `${receiverName} ${PHRASE[o.receiveQuality]} at the ${z.label.toLowerCase()}. ` +
-         `Estimated side-out for this setup: ${Math.round(odds * 100)}%.`,
-    odds, landing, sparks,
+    seed, serving, zone, setup, result,
+    winner: result.winner, final: result.final,
+    finish: result.winner === "home" ? "save" : "impact",
+    label: LABEL[result.final], description,
+    why: chips.map((c) => c.text).join(" "),
+    chips, winChance: winChance(setup, "home"), landing, sparks,
   };
 }
 
-/** Score is base + this rally's point. Pure, so calling it twice never adds twice. */
-export function scoreAfter(base: Score, winner: "home" | "away"): Score {
-  return winner === "home"
-    ? { home: base.home + 1, away: base.away }
-    : { home: base.home, away: base.away + 1 };
+function chipFor(
+  e: RallyEvent, nm: (s: Side, slot: number) => string, lane: string,
+  homeGood: (s: Side, good: boolean) => boolean,
+): PhaseChip {
+  const who = nm(e.side, e.slot);
+  switch (e.kind) {
+    case "serve": return { phase: "Serve", text: `${who} serves to the ${lane}.`, good: homeGood(e.side, true) };
+    case "pass": {
+      const t = { perfect: "delivers a perfect pass", good: "keeps the pass playable", poor: "passes it off target", shank: "shanks the pass" }[e.quality];
+      return { phase: "Pass", text: `${who} ${t}.`, good: homeGood(e.side, e.quality === "perfect" || e.quality === "good") };
+    }
+    case "set": {
+      const t = e.bonus >= 6 ? "sets it up well" : e.bonus <= -4 ? "scrambles a tough set" : "sets it cleanly";
+      return { phase: "Set", text: `${who} ${t}.`, good: homeGood(e.side, e.bonus > -4) };
+    }
+    case "attack": {
+      const t = { kill: "beats the block", stuffed: "gets stuffed at the net", driven: "drives it past the block" }[e.result];
+      return { phase: "Attack", text: `${who} ${t}.`, good: homeGood(e.side, e.result !== "stuffed") };
+    }
+    case "dig": return {
+      phase: "Dig",
+      text: e.result === "up" ? `${who} digs it up.` : `${who} cannot dig it. It hits the floor.`,
+      good: homeGood(e.side, e.result === "up"),
+    };
+    case "counter": return {
+      phase: "Counter",
+      text: e.result === "scored" ? `${who} wins the counter-attack.` : `${who}'s counter-attack is stopped.`,
+      good: homeGood(e.side, e.result === "scored"),
+    };
+  }
 }
+

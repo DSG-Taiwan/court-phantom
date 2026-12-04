@@ -42,7 +42,7 @@ export interface DualMatchHook {
   previewSwap: (side: "home" | "away", pid: PlayerId, slot: Slot, outgoing: PlayerId) => PreviewResult;
 
   /** Atomically confirm a home swap (IDB + live state). Throws on stale revision. */
-  commitHomeSwap: (pid: PlayerId) => Promise<ConfirmSwapResult>;
+  commitHomeSwap: (pid: PlayerId, slot: Slot) => Promise<ConfirmSwapResult>;
 
   /**
    * Commit an away swap in-memory only. Spends their sub.
@@ -144,7 +144,7 @@ export function useDualMatch(): DualMatchHook {
   // ---------------------------------------------------------------------------
   // commitHomeSwap — scratch → IDB → applyFromScratch
   // ---------------------------------------------------------------------------
-  const commitHomeSwap = useCallback(async (pid: PlayerId): Promise<ConfirmSwapResult> => {
+  const commitHomeSwap = useCallback(async (pid: PlayerId, slot: Slot): Promise<ConfirmSwapResult> => {
     const dual = dualRef.current;
     const ms = dual.getHomeLiveState();
     const baseSnap = dual.getHomeBaseSnapshot();
@@ -154,6 +154,7 @@ export function useDualMatch(): DualMatchHook {
       ms.revision,
       pid,
       persistConfirmSwap,
+      slot,
     );
     setConfirmedHomeSwap(result);
     setVersion((v) => v + 1);

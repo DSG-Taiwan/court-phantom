@@ -1,74 +1,35 @@
 /**
- * Court Phantom — BenchPanel
+ * Court Phantom — bench sheet for one tapped slot, either team.
  *
- * Bottom sheet showing eligible replacements for the tapped slot on either team.
- * Displays:
- *   - Team + slot header
- *   - Hold option
- *   - Each bench candidate: eligible (green) or blocked (red with plain reason)
- *   - For eligible: projected odds change, cap-cost note, Preview / Confirm buttons
- *   - For opponent eligible: Preview counter / Commit counter buttons
- *   - Blocked: one-line plain-language explanation
- *
- * Preview is always pure — it calls onPreview(pid) which never mutates state.
- * Confirm calls onCommit(pid) which is async for home, sync for away.
+ * Each eligible player is a SUB CARD that leads with what changes in the next rally, then
+ * what the sub gives up. Blocked players keep their plain-language reason.
+ * Our side: Preview and Confirm. Midnight Mob's side is read-only: Mob decides its own subs.
  */
-
-import React from "react";
 import type { EligibilityResult } from "../engine/types";
 import type { BenchPanel as BenchPanelData } from "../engine/dualMatch";
+import type { SubCard } from "../engine/bench";
+import type { Side } from "../engine/roster";
+import { BENCH_INFO } from "../engine/roster";
 
 const REASON_PLAIN: Record<string, string> = {
-  wrong_slot_reentry:          "Already played a different slot this set — can't re-enter here.",
+  wrong_slot_reentry:          "Already played a different slot this set, so can't re-enter here.",
   cap_exceeded:                "No subs left for this team.",
-  barred:                      "Currently on court.",
+  barred:                      "Already on court.",
   libero_conflict:             "Libero rule blocks this move.",
   consecutive_request_pending: "Must wait for the next rally.",
   invalid_timing:              "Substitution window is closed.",
   invalid_player:              "Not on the roster.",
 };
 
-interface OddsBarProps {
-  base: number;
-  after: number;
-  reducedMotion: boolean;
-  label?: string;
-}
-function OddsBar({ base, after, reducedMotion, label }: OddsBarProps) {
-  const delta = after - base;
-  const basePct = Math.round(base * 100);
-  const afterPct = Math.round(after * 100);
-  const isPos = delta > 0;
-  return (
-    <div style={{ marginBottom: 6 }}>
-      <div style={{ display:"flex", justifyContent:"space-between", fontSize:11, color:"#94a3b8", marginBottom:2 }}>
-        <span>{label ?? "Side-out estimate"}</span>
-        <span style={{ color: isPos ? "#22c55e" : delta < 0 ? "#ef4444" : "#94a3b8", fontWeight:700 }}>
-          {afterPct}% ({isPos?"+":""}{Math.round(delta*100)}pp)
-        </span>
-      </div>
-      <div style={{ position:"relative", height:5, background:"#0f172a", borderRadius:3, overflow:"hidden" }}>
-        <div style={{ position:"absolute", left:0, top:0, width:`${basePct}%`, height:"100%",
-          background:"#334155", transition: reducedMotion ? "none" : "width .4s ease" }} />
-        <div style={{ position:"absolute", left:`${Math.min(basePct,afterPct)}%`, top:0,
-          width:`${Math.abs(Math.round(delta*100))}%`, height:"100%",
-          background: isPos ? "#22c55e" : "#ef4444",
-          transition: reducedMotion ? "none" : "width .5s ease .1s" }} />
-      </div>
-      <div style={{ fontSize:10, color:"#475569", marginTop:2 }}>
-        estimate — fixture projection
-      </div>
-    </div>
-  );
-}
-
 export interface BenchPanelProps {
   panel: BenchPanelData;
-  playerNames: Record<string, string>;
-  side: "home" | "away";
-  baseOdds: number;
-  oddsWithPlayer: (pid: string) => number;
-  oddsCountered?: (pid: string) => number;
+  names: Record<string, string>;
+  side: Side;
+  teamName: string;
+  /** Sub card for each eligible candidate. */
+  cards: Record<string, SubCard | undefined>;
+  /** Midnight Mob's own planned sub, highlighted in its panel. */
+  mobPlanPid?: string | null;
   onClose: () => void;
   onPreview: (pid: string) => void;
   onCommit: (pid: string) => void;
@@ -76,128 +37,83 @@ export interface BenchPanelProps {
   committedPid: string | null;
   committing: boolean;
   reducedMotion: boolean;
-  confirmLabel?: string;
 }
 
-export const BenchPanelSheet: React.FC<BenchPanelProps> = ({
-  panel, playerNames, side,
-  baseOdds, oddsWithPlayer, oddsCountered,
-  onClose, onPreview, onCommit,
-  previewedPid, committedPid, committing,
-  reducedMotion,
-  confirmLabel,
-}) => {
-  const swaps = panel.results.filter((r): r is EligibilityResult => r.action === "swap");
-  const hold  = panel.results.find((r) => r.action === "hold");
-  const outgoingName = playerNames[panel.outgoing] ?? panel.outgoing;
+const pct = (n: number) => `${Math.round(n * 100)}%`;
 
-  const teamLabel = side === "home" ? "Your team" : "Opponent";
-  const slotLabel = `Slot ${panel.slot}`;
+export function BenchPanelSheet({
+  panel, names, side, teamName, cards, mobPlanPid, onClose, onPreview, onCommit,
+  previewedPid, committedPid, committing, reducedMotion,
+}: BenchPanelProps) {
+  const swaps = panel.results.filter((r): r is EligibilityResult => r.action === "swap");
+  const mine = side === "home";
+  const outName = names[panel.outgoing] ?? panel.outgoing;
 
   return (
-    <div className="cp-sheet" style={S.sheet} role="dialog" aria-label={`${teamLabel} bench panel`}>
-      {/* Header */}
-      <div style={S.sheetHeader}>
+    <div className="cp-sheet" style={S.sheet} role="dialog" aria-label={`${teamName} bench`}>
+      <div style={S.head}>
         <div>
-          <div style={{ fontSize:13, fontWeight:700, color:"#e2e8f0" }}>
-            {teamLabel} · {slotLabel}
-          </div>
-          <div style={{ fontSize:11, color:"#64748b", marginTop:2 }}>
-            {outgoingName} is on court · tap a replacement or Hold
+          <div style={{ fontSize: 14, fontWeight: 800, color: "#e2e8f0" }}>{teamName} · slot {panel.slot}</div>
+          <div style={{ fontSize: 11.5, color: "#94a3b8", marginTop: 2 }}>
+            {outName} is on court.{mine ? " Hold, or pick a replacement." : " Midnight Mob picks its own subs between rallies."}
           </div>
         </div>
-        <button onClick={onClose} style={S.closeBtn} aria-label="Close">✕</button>
+        <button onClick={onClose} style={S.close} aria-label="Close">✕</button>
       </div>
 
-      {/* Hold option */}
-      {hold && (
-        <div style={S.holdRow}>
-          <span style={{ fontSize:16 }}>⏸</span>
-          <div>
-            <div style={{ fontWeight:700, fontSize:12, color:"#e2e8f0" }}>Hold</div>
-            <div style={{ fontSize:11, color:"#94a3b8" }}>Keep the current lineup</div>
-          </div>
-        </div>
-      )}
+      <div style={S.hold}>
+        <span style={{ fontSize: 16 }}>⏸</span>
+        <div><b style={{ fontSize: 12.5 }}>Hold</b><div style={{ fontSize: 11, color: "#94a3b8" }}>Keep {outName} in slot {panel.slot}.</div></div>
+      </div>
 
-      {/* Candidates */}
       {swaps.map((r) => {
         const pid = r.player_id;
-        const name = playerNames[pid] ?? pid;
-        const isPreviewed = previewedPid === pid;
-        const isCommitted = committedPid === pid;
-        const eligible = r.eligible;
-        const after = eligible ? oddsWithPlayer(pid) : baseOdds;
-        const countered = oddsCountered ? oddsCountered(pid) : undefined;
-
+        const info = BENCH_INFO[pid];
+        const card = cards[pid];
+        const previewed = previewedPid === pid, committed = committedPid === pid;
+        const isPlan = mobPlanPid === pid;
         return (
-          <div key={pid} style={{
-            ...S.candidateCard,
-            borderColor: isCommitted ? "#22c55e" : isPreviewed ? "#6366f1" : eligible ? "#334155" : "#1e293b",
-            background: isCommitted ? "rgba(34,197,94,0.07)" : isPreviewed ? "rgba(99,102,241,0.1)" : eligible ? "#1e293b" : "#0f172a",
-            opacity: eligible ? 1 : 0.7,
+          <div key={`${pid}-${r.swap.slot}`} data-testid={`subcard-${pid}`} data-eligible={r.eligible} style={{
+            ...S.card, opacity: r.eligible ? 1 : 0.78,
+            borderColor: committed ? "#22c55e" : previewed || isPlan ? "#818cf8" : r.eligible ? "#334155" : "#1e293b",
+            background: committed ? "rgba(34,197,94,0.07)" : previewed || isPlan ? "rgba(99,102,241,0.10)" : r.eligible ? "#101728" : "#0a0f1e",
             transition: reducedMotion ? "none" : "border-color .2s, background .2s",
           }}>
-            {/* Name + status */}
-            <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:6 }}>
-              <span style={{ fontWeight:700, fontSize:13, color: eligible ? "#e2e8f0" : "#64748b" }}>
-                {name}
-              </span>
-              {isCommitted && <span style={S.badgeGreen}>✓ {side==="away"?"Committed":"Confirmed"}</span>}
-              {!isCommitted && eligible && <span style={S.badgeBlue}>{isPreviewed?"Previewed":"Available"}</span>}
-              {!eligible && <span style={S.badgeRed}>Blocked</span>}
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
+              <div>
+                <span style={{ fontWeight: 800, fontSize: 14, color: r.eligible ? "#f1f5f9" : "#94a3b8" }}>{names[pid] ?? pid}</span>
+                {info && <span style={{ fontSize: 11.5, color: "#a5b4fc", marginLeft: 8 }}>{info.title}</span>}
+              </div>
+              {committed ? <span style={S.green}>✓ Confirmed</span>
+                : isPlan ? <span style={S.violet}>Mob's plan</span>
+                : r.eligible ? <span style={S.violet}>{previewed ? "Previewed" : "Available"}</span>
+                : <span style={S.red}>Blocked</span>}
             </div>
 
-            {/* Blocked reason */}
-            {!eligible && (
-              <div style={{ fontSize:11, color:"#94a3b8", marginBottom:4 }}>
-                {REASON_PLAIN[r.reason] ?? r.reason}
-              </div>
+            {!r.eligible && (
+              <div style={{ fontSize: 12, color: "#cbd5e1", marginTop: 6 }}>{REASON_PLAIN[r.reason] ?? r.reason}</div>
             )}
 
-            {/* Odds bar */}
-            {eligible && (
-              <OddsBar base={baseOdds} after={after}
-                reducedMotion={reducedMotion}
-                label={side==="home" ? "Our side-out" : "Their side-out"} />
+            {r.eligible && card && (
+              <>
+                <div style={S.label}>Next rally</div>
+                <div data-testid="subcard-next" style={{ fontSize: 13, fontWeight: 700, color: card.helps ? "#bbf7d0" : "#cbd5e1", lineHeight: 1.35 }}>
+                  {card.nextRally}
+                </div>
+                <div style={{ fontSize: 11.5, color: "#94a3b8", marginTop: 3 }}>
+                  {mine ? "Our" : "Their"} chance to win it: {pct(card.before)} → <b style={{ color: card.after >= card.before ? "#86efac" : "#fca5a5" }}>{pct(card.after)}</b> · estimate
+                </div>
+                <div style={S.label}>{mine ? "You give up" : "They give up"}</div>
+                <div data-testid="subcard-giveup" style={{ fontSize: 12.5, color: "#fde68a", lineHeight: 1.35 }}>{card.giveUp}</div>
+              </>
             )}
 
-            {/* Countered odds note */}
-            {eligible && countered !== undefined && (
-              <div style={{ fontSize:11, color:"#f97316", marginBottom:6 }}>
-                If they counter: {Math.round(countered * 100)}% side-out
-                ({countered > after ? "+" : ""}{Math.round((countered - after)*100)}pp)
-              </div>
-            )}
-
-            {/* Cap cost */}
-            {eligible && r.cap_cost_note && (
-              <div style={S.capBanner}>⚠ Last sub of the set.</div>
-            )}
-
-            {/* Sub count preview */}
-            {eligible && !isCommitted && (
-              <div style={{ fontSize:10, color:"#64748b", marginBottom:6 }}>
-                After this sub: {r.sub_count_after} used · {r.subs_remaining_after} remaining
-              </div>
-            )}
-
-            {/* Action buttons */}
-            {eligible && !isCommitted && (
-              <div style={{ display:"flex", gap:8 }}>
-                <button
-                  style={{ ...S.btnSecondary, flex:1,
-                    background: isPreviewed ? "rgba(99,102,241,0.2)" : "transparent" }}
-                  onClick={() => onPreview(isPreviewed ? "" : pid)}>
-                  {isPreviewed ? "Clear preview" : "Preview"}
-                </button>
-                <button
-                  style={{ ...S.btnPrimary, flex:1,
-                    opacity: committing ? 0.6 : 1,
-                    cursor: committing ? "wait" : "pointer" }}
-                  disabled={committing}
-                  onClick={() => onCommit(pid)}>
-                  {committing ? "Saving…" : (confirmLabel ?? (side==="away" ? "Commit counter" : "Confirm sub"))}
+            {r.eligible && mine && !committed && (
+              <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+                <button style={{ ...S.secondary, flex: 1, background: previewed ? "rgba(99,102,241,0.2)" : "transparent" }}
+                  onClick={() => onPreview(previewed ? "" : pid)}>{previewed ? "Clear preview" : "Preview"}</button>
+                <button style={{ ...S.primary, flex: 1, opacity: committing ? 0.6 : 1 }} disabled={committing} onClick={() => onCommit(pid)}>
+                  {committing ? "Saving…" : "Confirm sub"}
                 </button>
               </div>
             )}
@@ -205,75 +121,21 @@ export const BenchPanelSheet: React.FC<BenchPanelProps> = ({
         );
       })}
 
-      {swaps.length === 0 && (
-        <div style={{ padding:16, color:"#475569", fontSize:12, textAlign:"center" }}>
-          No bench players available for this slot.
-        </div>
-      )}
+      {swaps.length === 0 && <div style={{ padding: 14, color: "#64748b", fontSize: 12.5, textAlign: "center" }}>No bench player is built for this slot.</div>}
     </div>
   );
-};
+}
 
-// ---------------------------------------------------------------------------
-// Styles
-// ---------------------------------------------------------------------------
 const S: Record<string, React.CSSProperties> = {
-  // Position, size and the tablet docking live in index.css (.cp-sheet).
-  sheet: {
-    overflowY:"auto",
-    background:"#0b1020", borderTop:"1.5px solid #1e293b",
-    padding:"16px 14px 32px",
-    zIndex:50,
-    boxShadow:"0 -8px 32px rgba(0,0,0,0.6)",
-  },
-  sheetHeader: {
-    display:"flex", justifyContent:"space-between", alignItems:"flex-start",
-    marginBottom:12,
-  },
-  closeBtn: {
-    background:"none", border:"none", color:"#64748b",
-    fontSize:18, cursor:"pointer", padding:"0 4px", lineHeight:1,
-  },
-  holdRow: {
-    display:"flex", alignItems:"center", gap:10,
-    padding:"10px 12px", marginBottom:8,
-    background:"#0a0f1e", border:"1px solid #1e293b", borderRadius:8,
-  },
-  candidateCard: {
-    padding:"12px 12px", border:"1.5px solid",
-    borderRadius:10, marginBottom:8, userSelect:"none",
-  },
-  badgeGreen: {
-    fontSize:10, fontWeight:700, color:"#22c55e",
-    background:"rgba(34,197,94,0.1)", padding:"2px 7px",
-    borderRadius:20, border:"1px solid rgba(34,197,94,0.3)",
-  },
-  badgeBlue: {
-    fontSize:10, fontWeight:700, color:"#818cf8",
-    background:"rgba(99,102,241,0.1)", padding:"2px 7px",
-    borderRadius:20, border:"1px solid rgba(99,102,241,0.3)",
-  },
-  badgeRed: {
-    fontSize:10, fontWeight:700, color:"#f87171",
-    background:"rgba(239,68,68,0.08)", padding:"2px 7px",
-    borderRadius:20, border:"1px solid rgba(239,68,68,0.3)",
-  },
-  capBanner: {
-    padding:"5px 8px", marginBottom:8,
-    background:"rgba(234,179,8,0.07)",
-    border:"1px solid rgba(234,179,8,0.3)",
-    borderRadius:6, fontSize:11, color:"#fde047",
-  },
-  btnPrimary: {
-    padding:"8px 0",
-    background:"linear-gradient(135deg,#4f46e5,#7c3aed)",
-    border:"none", borderRadius:7,
-    color:"#fff", fontWeight:700, fontSize:12, cursor:"pointer",
-  },
-  btnSecondary: {
-    padding:"8px 0",
-    border:"1px solid #334155",
-    borderRadius:7, color:"#94a3b8",
-    fontWeight:600, fontSize:12, cursor:"pointer",
-  },
+  sheet: { overflowY: "auto", background: "#0b1020", borderTop: "1.5px solid #1e293b", padding: "16px 14px 32px", zIndex: 50, boxShadow: "0 -8px 32px rgba(0,0,0,0.6)" },
+  head: { display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 12 },
+  close: { background: "none", border: "none", color: "#94a3b8", fontSize: 18, cursor: "pointer", padding: "0 6px", lineHeight: 1 },
+  hold: { display: "flex", alignItems: "center", gap: 10, padding: "9px 12px", marginBottom: 8, background: "#070a16", border: "1px solid #1e293b", borderRadius: 8 },
+  card: { padding: "12px", border: "1.5px solid", borderRadius: 10, marginBottom: 8 },
+  label: { fontSize: 10, fontWeight: 800, letterSpacing: 1.2, textTransform: "uppercase", color: "#64748b", margin: "9px 0 2px" },
+  green: { fontSize: 10, fontWeight: 700, color: "#22c55e", background: "rgba(34,197,94,0.1)", padding: "2px 7px", borderRadius: 20, border: "1px solid rgba(34,197,94,0.3)" },
+  violet: { fontSize: 10, fontWeight: 700, color: "#a5b4fc", background: "rgba(99,102,241,0.1)", padding: "2px 7px", borderRadius: 20, border: "1px solid rgba(99,102,241,0.3)" },
+  red: { fontSize: 10, fontWeight: 700, color: "#f87171", background: "rgba(239,68,68,0.08)", padding: "2px 7px", borderRadius: 20, border: "1px solid rgba(239,68,68,0.3)" },
+  primary: { padding: "9px 0", background: "linear-gradient(135deg,#4f46e5,#7c3aed)", border: "none", borderRadius: 8, color: "#fff", fontWeight: 800, fontSize: 12.5, cursor: "pointer" },
+  secondary: { padding: "9px 0", border: "1px solid #334155", borderRadius: 8, color: "#cbd5e1", fontWeight: 700, fontSize: 12.5, cursor: "pointer" },
 };

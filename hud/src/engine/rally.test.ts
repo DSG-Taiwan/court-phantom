@@ -1,142 +1,224 @@
 /**
- * Court Phantom — rally model tests.
- *  1. Hold + opponent counter is its own state and never reuses the swapped result.
- *  2. Same setup gives an identical plan every time (verdict, jitter, sparks).
- *  3. Finish is tied to the verdict: we win -> save, they win -> impact.
- *  4. Score is derived, so a replay cannot award the point twice.
- *  5. The ball leaves the server, lands on the receiver, and the final static frame
- *     (reduced motion) equals the last animated frame.
+ * Court Phantom — rally model, bench roles, Mob AI, sub cards and geometry.
  */
 import { describe, it, expect } from "vitest";
-import { LINEUP_STATES, ZONE_KEYS, ZONE_MATCHUPS, RALLY_OUTCOMES } from "./fixture2";
-import { lineupStateOf, planRally, oddsFor, scoreAfter, SCORE_BASE } from "./rally";
-import { viewAt, stageAt, T_WINDUP, T_FLIGHT, T_REACT, T_TOTAL } from "./rallyView";
+import { profile, RATINGS, BENCH_INFO, type Lineup } from "./roster";
+import { resolve, diceFor, winChance, ZONE_KEYS, seedForPossession, type Setup, type ZoneKey } from "./rallySim";
+import { applySwap, chooseMobSub, describeSub } from "./bench";
+import { planRally, scoreAfter, SCORE_BASE } from "./rally";
+import { buildLegs, viewAt, totalTime, stageOf, T_WINDUP } from "./rallyView";
+import { serviceSpot, behindEndLine, cell, feet, COURT_TOP, COURT_BOTTOM, COL_W } from "./geometry";
+import { AWAY_SNAPSHOT, HOME_SNAPSHOT_LINEUP } from "./fixtureLineups";
 
-describe("lineup state", () => {
-  it("maps every swap/counter combination to a distinct state", () => {
-    expect(lineupStateOf(false, false)).toBe("base");
-    expect(lineupStateOf(true, false)).toBe("withA");
-    expect(lineupStateOf(false, true)).toBe("heldCountered");
-    expect(lineupStateOf(true, true)).toBe("countered");
-  });
+const H = HOME_SNAPSHOT_LINEUP;
+const A = AWAY_SNAPSHOT.lineup as Lineup;
+const won = (serving: "home" | "away", zone: ZoneKey, h: Lineup, a: Lineup) =>
+  planRally(serving, zone, h, a).winner === "home";
 
-  it("Hold + counter does not reuse the home-swapped result", () => {
-    for (const z of ZONE_KEYS) {
-      const held = planRally(z, lineupStateOf(false, true), "x");
-      const swapped = planRally(z, lineupStateOf(true, true), "x");
-      const swapOnly = planRally(z, lineupStateOf(true, false), "x");
-      expect(held.state).toBe("heldCountered");
-      expect(held.description).not.toBe(swapped.description);
-      expect(held.description).not.toBe(swapOnly.description);
-    }
-    // In the swap zone the difference is the whole point: swap alone wins, hold + counter loses.
-    expect(planRally("slot4", "withA", "x").winner).toBe("home");
-    expect(planRally("slot4", "heldCountered", "x").winner).toBe("away");
-    expect(oddsFor("slot4", "heldCountered")).toBeLessThan(oddsFor("slot4", "base"));
-    expect(oddsFor("slot4", "heldCountered")).toBeLessThan(oddsFor("slot4", "withA"));
+describe("four bench players, four different jobs", () => {
+  const gains = (base: Lineup, slot: 1 | 2 | 3 | 4 | 5 | 6, pid: string) => {
+    const b = profile(base), a = profile(applySwap(base, slot, pid));
+    return {
+      pass: a.passAt[slot] - b.passAt[slot], set: a.setter - b.setter, hit: a.hitter - b.hitter,
+      block: a.block - b.block, dig: a.dig - b.dig,
+    };
+  };
+  it("each bench player's biggest gain is a different ability", () => {
+    const top = (g: Record<string, number>) => Object.entries(g).sort((x, y) => y[1] - x[1])[0]![0];
+    const jobs = [
+      top(gains(H, 4, "p_A")), top(gains(H, 2, "p_B")), top(gains(A, 4, "o_HIT")), top(gains(A, 6, "o_DEF")),
+    ];
+    expect(jobs).toEqual(["pass", "set", "hit", "dig"]);
+    expect(new Set(jobs).size).toBe(4);
+    expect(BENCH_INFO["p_A"]!.role).toBe("receiver");
+    expect(BENCH_INFO["p_B"]!.role).toBe("setter");
+    expect(BENCH_INFO["o_HIT"]!.role).toBe("hitter");
+    expect(BENCH_INFO["o_DEF"]!.role).toBe("defender");
   });
-
-  it("every zone has a verdict and odds for every state", () => {
-    for (const z of ZONE_KEYS) for (const s of LINEUP_STATES) {
-      expect(RALLY_OUTCOMES[z][s].description.length).toBeGreaterThan(10);
-      expect(oddsFor(z, s)).toBeGreaterThan(0);
-      expect(oddsFor(z, s)).toBeLessThan(1);
-    }
+  it("our two subs each give something up", () => {
+    expect(gains(H, 4, "p_A").hit).toBeLessThan(-5);     // Casey OUT is the best hitter
+    expect(gains(H, 2, "p_B").block).toBeLessThan(-5);   // Taylor S2 is the right-side blocker
   });
-
-  it("zones still differ in receiver and odds", () => {
-    expect(new Set(ZONE_KEYS.map((z) => ZONE_MATCHUPS[z].receiverId)).size).toBe(3);
-    expect(new Set(ZONE_KEYS.map((z) => oddsFor(z, "base"))).size).toBe(3);
-  });
-});
-
-describe("seeded determinism", () => {
-  it("planning the same setup twice is identical, down to the seeded jitter", () => {
-    for (const z of ZONE_KEYS) for (const s of LINEUP_STATES) {
-      expect(planRally(z, s, "Casey OUT")).toEqual(planRally(z, s, "Casey OUT"));
-    }
-  });
-  it("different setups use different seeds", () => {
-    expect(planRally("slot4", "base", "x").seed).not.toBe(planRally("slot4", "withA", "x").seed);
+  it("the steady receiver really is steadier, the setter really is a better setter", () => {
+    expect(RATINGS["p_A"]!.pass).toBeGreaterThan(RATINGS["p_OUT"]!.pass + 30);
+    expect(RATINGS["p_B"]!.set).toBeGreaterThan(RATINGS["p_S2"]!.set + 20);
+    expect(RATINGS["o_HIT"]!.attack).toBeGreaterThan(RATINGS["o_S3"]!.attack);
+    expect(RATINGS["o_DEF"]!.dig).toBeGreaterThan(RATINGS["o_S6"]!.dig + 40);
   });
 });
 
-describe("finish is tied to the verdict", () => {
-  it("save when we win, impact when they win, for every zone and state", () => {
-    for (const z of ZONE_KEYS) for (const s of LINEUP_STATES) {
-      const p = planRally(z, s, "x");
+describe("the dice never depend on the lineups", () => {
+  it("same possession seed gives the same dice", () => {
+    expect(diceFor("cp2:away:slot4:14")).toEqual(diceFor("cp2:away:slot4:14"));
+  });
+  it("Hold, swap and Mob's sub are compared on identical dice", () => {
+    const setups: Setup[] = [
+      { serving: "away", zone: "slot4", home: H, away: A, seed: "s" },
+      { serving: "away", zone: "slot4", home: applySwap(H, 4, "p_A"), away: A, seed: "s" },
+      { serving: "away", zone: "slot4", home: H, away: applySwap(A, 6, "o_DEF"), seed: "s" },
+    ];
+    const dice = diceFor("s");
+    for (const s of setups) expect(resolve(s, dice).dice).toEqual(dice);
+  });
+});
+
+describe("what each lane teaches (fixed seeds, same dice for every scenario)", () => {
+  const plan = chooseMobSub("away", "slot4", H, "x")!;
+  const mob = applySwap(A, plan.slot, plan.pid);
+  it("aimed at our weak receiver, Hold loses and Passer A wins", () => {
+    expect(won("away", "slot4", H, A)).toBe(false);
+    expect(won("away", "slot4", H, mob)).toBe(false);
+    expect(won("away", "slot4", applySwap(H, 4, "p_A"), A)).toBe(true);
+    expect(won("away", "slot4", applySwap(H, 4, "p_A"), mob)).toBe(true);
+  });
+  it("Mob's sub changes a result even though we only held", () => {
+    for (const z of ["slot5", "slot6"] as const) {
+      expect(won("away", z, H, A)).toBe(true);
+      expect(won("away", z, H, mob)).toBe(false);
+    }
+  });
+  it("the same swap is a trap on a lane it does not help", () => {
+    expect(winChance({ serving: "away", zone: "slot5", home: applySwap(H, 4, "p_A"), away: A, seed: "x" }, "home"))
+      .toBeLessThan(winChance({ serving: "away", zone: "slot5", home: H, away: A, seed: "x" }, "home") - 0.2);
+  });
+  it("win chance moves with the setup, and the displayed chance agrees with the dice", () => {
+    const base = winChance({ serving: "away", zone: "slot4", home: H, away: A, seed: "x" }, "home");
+    const withA = winChance({ serving: "away", zone: "slot4", home: applySwap(H, 4, "p_A"), away: A, seed: "x" }, "home");
+    expect(withA).toBeGreaterThan(base + 0.15);
+    for (const z of ZONE_KEYS) expect(winChance({ serving: "away", zone: z, home: H, away: A, seed: "x" }, "home") + winChance({ serving: "away", zone: z, home: H, away: A, seed: "x" }, "away")).toBeCloseTo(1, 5);
+  });
+  it("different lanes have different receivers and different odds", () => {
+    const odds = ZONE_KEYS.map((z) => winChance({ serving: "away", zone: z, home: H, away: A, seed: "x" }, "home"));
+    expect(new Set(odds.map((o) => o.toFixed(2))).size).toBe(3);
+  });
+});
+
+describe("Midnight Mob decides its own sub", () => {
+  it("serving, it fixes its weakest defense, whether or not we hold", () => {
+    const holdPlan = chooseMobSub("away", "slot4", H, "x")!;
+    const swapPlan = chooseMobSub("away", "slot4", applySwap(H, 4, "p_A"), "x")!;
+    expect(holdPlan.pid).toBe("o_DEF");
+    expect(holdPlan.slot).toBe(6);
+    expect(holdPlan.weakness).toContain("digging");
+    expect({ pid: swapPlan.pid, slot: swapPlan.slot }).toEqual({ pid: holdPlan.pid, slot: holdPlan.slot });
+  });
+  it("receiving, it chooses by what this lane needs, so the pick changes", () => {
+    expect(chooseMobSub("home", "slot5", H, "x")!.pid).toBe("o_HIT");
+    expect(chooseMobSub("home", "slot6", H, "x")!.pid).toBe("o_HIT");
+    expect(chooseMobSub("home", "slot4", H, "x")).toBeNull();    // no sub closes a gap there: it holds
+    expect(chooseMobSub("away", "slot5", H, "x")!.pid).toBe("o_DEF");   // serving, a different weakness matters
+  });
+  it("its sub makes its own side better, not ours", () => {
+    const plan = chooseMobSub("away", "slot5", H, "x")!;
+    expect(plan.card.after).toBeGreaterThan(plan.card.before);
+  });
+});
+
+describe("sub cards lead with what changes next rally, then what you give up", () => {
+  const setup = (serving: "home" | "away", zone: ZoneKey): Setup => ({ serving, zone, home: H, away: A, seed: "x" });
+  it("Passer A at the weak lane: steadier passing, costs kill power and the last sub", () => {
+    const c = describeSub(setup("away", "slot4"), "home", 4, "p_A", 0);
+    expect(c.helps).toBe(true);
+    expect(c.nextRally).toMatch(/Steadier passing on tricky serves/);
+    expect(c.giveUp).toMatch(/Less kill power/);
+    expect(c.giveUp).toMatch(/last sub of the set/i);
+    expect(c.after).toBeGreaterThan(c.before);
+  });
+  it("Passer A on a lane he does not cover, or when we serve, says there is no change and why", () => {
+    const off = describeSub(setup("away", "slot5"), "home", 4, "p_A", 0);
+    expect(off.helps).toBe(false);
+    expect(off.nextRally).toMatch(/No change this rally.*slot 5.*slot 4/);
+    const serving = describeSub(setup("home", "slot4"), "home", 4, "p_A", 0);
+    expect(serving.nextRally).toMatch(/only helps when you receive/);
+  });
+  it("Passer B: a setter who bails out imperfect passes, gives up block", () => {
+    const c = describeSub(setup("away", "slot4"), "home", 2, "p_B", 0);
+    expect(c.nextRally).toMatch(/setter who makes imperfect passes easier to attack/);
+    expect(c.giveUp).toMatch(/softer block/);
+  });
+  it("Vega keeps hard-driven balls alive; Nakamura challenges the block", () => {
+    const d = describeSub(setup("away", "slot5"), "away", 6, "o_DEF", 3);
+    expect(d.nextRally).toMatch(/Hard-driven balls stay alive/);
+    expect(d.giveUp).toMatch(/Only the sub itself: 3 left/);
+    const h = describeSub(setup("home", "slot5"), "away", 4, "o_HIT", 3);
+    expect(h.nextRally).toMatch(/challenge the block/);
+  });
+});
+
+describe("replay and score", () => {
+  it("planning the same setup twice is identical", () => {
+    for (const s of ["away", "home"] as const) for (const z of ZONE_KEYS) {
+      expect(planRally(s, z, H, A)).toEqual(planRally(s, z, H, A));
+    }
+  });
+  it("the finish follows the verdict", () => {
+    for (const s of ["away", "home"] as const) for (const z of ZONE_KEYS) {
+      const p = planRally(s, z, H, A);
       expect(p.finish).toBe(p.winner === "home" ? "save" : "impact");
     }
   });
-});
-
-describe("score is derived, never accumulated", () => {
-  it("awards exactly one point, and recomputing gives the same score", () => {
-    const a = scoreAfter(SCORE_BASE, "away");
-    expect(a).toEqual({ home: 12, away: 12 });
-    expect(scoreAfter(SCORE_BASE, "away")).toEqual(a);     // replay: same base, same result
-    expect(scoreAfter(SCORE_BASE, "home")).toEqual({ home: 13, away: 11 });
-    expect(SCORE_BASE).toEqual({ home: 12, away: 11 });     // base untouched
+  it("score is derived: one point, and recomputing never adds a second", () => {
+    expect(scoreAfter(SCORE_BASE, "away")).toEqual({ home: 12, away: 12 });
+    expect(scoreAfter(SCORE_BASE, "away")).toEqual(scoreAfter(SCORE_BASE, "away"));
+    expect(SCORE_BASE).toEqual({ home: 12, away: 11 });
   });
 });
 
-describe("ball path", () => {
-  const server = { x: 283, y: 193 };
-  const recv = { x: 56, y: 287 };
-  const setter = { x: 170, y: 287 };
-
-  it("stages follow the timeline", () => {
-    expect(stageAt(null)).toBe("idle");
-    expect(stageAt(0)).toBe("windup");
-    expect(stageAt(T_WINDUP)).toBe("flight");
-    expect(stageAt(T_WINDUP + T_FLIGHT)).toBe("react");
-    expect(stageAt(T_TOTAL)).toBe("done");
+describe("the server stands behind their own end line and serves from the hand", () => {
+  it("both teams: the service spot and the hand are outside the court, behind that team's end line", () => {
+    const away = serviceSpot("away"), home = serviceSpot("home");
+    expect(behindEndLine("away", away.hand)).toBe(true);
+    expect(behindEndLine("home", home.hand)).toBe(true);
+    expect(away.hand.y).toBeLessThan(COURT_TOP);
+    expect(home.hand.y).toBeGreaterThan(COURT_BOTTOM);
+    expect(behindEndLine("away", home.hand)).toBe(false);
   });
-
-  it("starts at the server and lands on the receiver", () => {
-    const plan = planRally("slot4", "base", "x");
-    const start = viewAt(plan, T_WINDUP, server, recv, setter);
-    expect(Math.hypot(start.ball.x - server.x, start.ball.y - server.y)).toBeLessThan(1);
-    const end = viewAt(plan, T_WINDUP + T_FLIGHT, server, recv, setter);
-    expect(end.flightP).toBeCloseTo(1, 5);
-    expect(end.landing.x).toBe(recv.x + plan.landing.dx);
-    expect(Math.hypot(end.shadow.x - end.landing.x, end.shadow.y - end.landing.y)).toBeLessThan(1);
+  it("away slot 1 is back-left from the coach's seat, home slot 1 is back-right", () => {
+    expect(cell("away", 1).x).toBeLessThan(COL_W);
+    expect(cell("away", 1).y).toBe(COURT_TOP);
+    expect(cell("home", 1).x).toBeGreaterThan(COL_W * 2 - 1);
+    expect(cell("home", 1).y).toBeGreaterThan(COURT_BOTTOM - 91);
+    expect(cell("away", 4).x).toBeGreaterThan(COL_W * 2 - 1);   // their left-front is on our right
   });
-
-  it("flight moves monotonically from server toward receiver", () => {
-    const plan = planRally("slot4", "base", "x");
+  for (const serving of ["away", "home"] as const) {
+    it(`${serving} serving: the ball leaves the hand and lands on the receiver's feet`, () => {
+      const p = planRally(serving, "slot5", H, A);
+      const legs = buildLegs(p);
+      const hand = serviceSpot(serving).hand;
+      expect(legs[0]!.from).toEqual(hand);
+      const recv = serving === "home" ? "away" : "home";
+      const f = feet(recv, 5);
+      expect(legs[0]!.to).toEqual({ x: f.x + p.landing.dx, y: f.y + p.landing.dy });
+      const v = viewAt(p, legs, T_WINDUP);
+      expect(Math.hypot(v.ball.x - hand.x, v.ball.y - hand.y)).toBeLessThan(0.5);
+      expect(viewAt(p, legs, T_WINDUP - 1).actors[`${serving}-1`]!.pose).toBe("windup");   // the server winds up first
+    });
+  }
+  it("legs are continuous, and the still final frame is the last animated frame", () => {
+    for (const s of ["away", "home"] as const) for (const z of ZONE_KEYS) {
+      const p = planRally(s, z, H, A);
+      const legs = buildLegs(p);
+      for (let i = 1; i < legs.length; i++) expect(legs[i]!.from).toEqual(legs[i - 1]!.to);
+      const end = totalTime(legs);
+      expect(stageOf(legs, end)).toBe("done");
+      const last = viewAt(p, legs, end), near = viewAt(p, legs, end - 1);
+      expect(last.fxQ).toBe(1);
+      expect(Object.fromEntries(Object.entries(last.actors).map(([k, a]) => [k, a.pose])))
+        .toEqual(Object.fromEntries(Object.entries(near.actors).map(([k, a]) => [k, a.pose])));
+      expect(Math.hypot(last.ball.x - near.ball.x, last.ball.y - near.ball.y)).toBeLessThan(3);
+    }
+  });
+  it("the serve flight moves monotonically from hand to receiver", () => {
+    const p = planRally("away", "slot4", H, A);
+    const legs = buildLegs(p);
     let prev = -1;
-    for (let t = T_WINDUP; t <= T_WINDUP + T_FLIGHT; t += 50) {
-      const v = viewAt(plan, t, server, recv, setter);
+    for (let t = T_WINDUP; t <= T_WINDUP + legs[0]!.dur; t += 40) {
+      const v = viewAt(p, legs, t);
       expect(v.flightP).toBeGreaterThanOrEqual(prev);
       prev = v.flightP;
     }
-    expect(prev).toBeCloseTo(1, 5);
-  });
-
-  it("receiver braces in flight, then saves or takes the impact per verdict", () => {
-    const save = planRally("slot4", "withA", "x");
-    const hit = planRally("slot4", "base", "x");
-    expect(viewAt(save, T_WINDUP + 500, server, recv, setter).receiverPose).toBe("brace");
-    expect(viewAt(save, T_WINDUP + T_FLIGHT + 300, server, recv, setter).receiverPose).toBe("save");
-    expect(viewAt(hit, T_WINDUP + T_FLIGHT + 300, server, recv, setter).receiverPose).toBe("impact");
-  });
-
-  it("the reduced-motion static frame is the final animated frame", () => {
-    for (const s of LINEUP_STATES) {
-      const plan = planRally("slot4", s, "x");
-      const last = viewAt(plan, T_TOTAL, server, recv, setter);
-      const nearEnd = viewAt(plan, T_TOTAL - 1, server, recv, setter);
-      expect(last.stage).toBe("done");
-      expect(last.receiverPose).toBe(nearEnd.receiverPose);
-      expect(last.fxQ).toBe(1);
-      expect(Math.hypot(last.ball.x - nearEnd.ball.x, last.ball.y - nearEnd.ball.y)).toBeLessThan(3);
-    }
-  });
-
-  it("the same plan and time give an identical view", () => {
-    const plan = planRally("slot4", "countered", "x");
-    expect(viewAt(plan, 1234, server, recv, setter)).toEqual(viewAt(plan, 1234, server, recv, setter));
-    void T_REACT;
+    expect(viewAt(p, legs, T_WINDUP + legs[0]!.dur).flightP).toBeCloseTo(1, 5);
+    expect(prev).toBeGreaterThan(0.99);
+    expect(seedForPossession("away", "slot4")).toBe("cp2:away:slot4:6");
   });
 });

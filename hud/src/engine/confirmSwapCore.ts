@@ -33,10 +33,12 @@ export async function confirmSwapCore(
   baseSnap: MatchSnapshot,
   expectedRevision: string,
   incoming: string,
-  persistFn: (params: ConfirmSwapWriteParams) => Promise<void>
+  persistFn: (params: ConfirmSwapWriteParams) => Promise<void>,
+  /** Slot the incoming player enters. Defaults to the match target slot. */
+  slot: Slot = ms.targetSlot,
 ): Promise<ConfirmSwapResult> {
-  const outgoing = ms.lineup[ms.targetSlot];
-  const swap = { slot: ms.targetSlot, outgoing, incoming } as const;
+  const outgoing = ms.lineup[slot];
+  const swap = { slot, outgoing, incoming };
 
   // Step 1 — scratch
   const scratch = new MatchState({

@@ -2,14 +2,13 @@
  * Court Phantom — useRallyElapsed
  *
  * Returns how many ms of the rally have played, or null when no rally is active.
- * Reduced motion never animates: it returns the final frame at once, so the
- * static picture is the same one the animation ends on. onDone fires once per run.
+ * Reduced motion never animates: it returns the final frame at once, so the still picture
+ * is the same one the animation ends on. onDone fires once per run.
  */
 import { useEffect, useRef, useState } from "react";
-import { T_TOTAL } from "../engine/rallyView";
 
 export function useRallyElapsed(
-  runId: number, active: boolean, reducedMotion: boolean, onDone: () => void,
+  runId: number, active: boolean, reducedMotion: boolean, total: number, onDone: () => void,
 ): number | null {
   const [anim, setAnim] = useState<{ runId: number; elapsed: number }>({ runId: -1, elapsed: 0 });
   const doneRef = useRef(onDone);
@@ -22,9 +21,9 @@ export function useRallyElapsed(
     let finished = false;
     const start = performance.now();
     const tick = (now: number) => {
-      const e = Math.min(Math.max(0, now - start), T_TOTAL);
+      const e = Math.min(Math.max(0, now - start), total);
       setAnim({ runId, elapsed: e });
-      if (e >= T_TOTAL) {
+      if (e >= total) {
         if (!finished) { finished = true; doneRef.current(); }
         return;
       }
@@ -33,9 +32,9 @@ export function useRallyElapsed(
     setAnim({ runId, elapsed: 0 });
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [runId, active, reducedMotion]);
+  }, [runId, active, reducedMotion, total]);
 
   if (!active) return null;
-  if (reducedMotion) return T_TOTAL;
+  if (reducedMotion) return total;
   return anim.runId === runId ? anim.elapsed : 0;
 }
