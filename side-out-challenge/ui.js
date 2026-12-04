@@ -216,12 +216,17 @@
   const windowMs = (v) => Math.round(SO.GOOD_MS * SO.modeOf(match).window * v);
   function ringOnScreen() { return stage === 'receive' && (phase === 'windup' || phase === 'ring'); }
 
+  // Wide screens use a fixed bottom dock; it always carries one short instruction above the active controls.
+  const isWide = () => !!(window.matchMedia && window.matchMedia(WIDE_MQ).matches);
   function promptText() {
     if (phase === 'over') return '';
     if (ringOnScreen()) return 'Tap when the ring lights up.';
     if (phase === 'play' && pickedLane != null) return 'Watch the ball';
     if (stage === 'serve' && aimShow) return 'Serve: choose a lane';
     if (stage === 'spike' && aimShow) return 'Spike: tap an open lane as the ring closes';
+    if (!isWide() || !match) return '';
+    if (phase === 'idle') return match.server === 'you' ? 'Your serve. Press SERVE.' : 'Their serve. Press RECEIVE.';
+    if (phase === 'play') return 'Watch the ball';
     return '';
   }
 
@@ -259,14 +264,11 @@
     go.textContent = goLabel();
     const aim = aimShow && (stage === 'spike' || stage === 'serve');
     ctl.classList.toggle('aim', aim);
+    // The one timing cue lives on the active control in the dock (TAP NOW button, or the lit lane row).
     ctl.classList.toggle('now', tapNow);
+    ctl.classList.toggle('assist', match.mode === 'assist');
+    ctl.classList.toggle('between', phase === 'idle' && !match.winner);
     if (aim) renderLanes();
-    // Assist: a big on-court TAP NOW while the tap would score (every stage: serve, receive, spike).
-    const big = $('tapnow');
-    const showBig = tapNow && match.mode === 'assist';
-    big.className = showBig ? 'show' : '';
-    $('stage').classList.toggle('nowing', showBig); // the badge replaces the status line while it shows
-    big.textContent = showBig ? (stage === 'receive' ? 'TAP NOW' : 'TAP A LANE NOW') : '';
   }
 
   function renderLanes() {
@@ -1239,9 +1241,24 @@
   }
 
   // ---------- wiring ----------
+  // Inside the court and the control dock only: no browser context menu (long-press or right-click), and only a
+  // primary, left-button-or-touch press counts as a game input. The rest of the page keeps normal browser behaviour.
+  ['stage', 'controls'].forEach((id) => $(id).addEventListener('contextmenu', (e) => e.preventDefault()));
+  // Some touch drivers send one physical tap twice (a touch and a synthesized mouse press a few ms apart).
+  // Presses closer together than this count once. A human double tap is well over 50 ms apart.
+  const DUP_MS = 50;
+  let lastPress = -Infinity;
+  /** True if this pointerdown should drive the game: primary pointer, main button, not a driver duplicate. */
+  function gameInput(e) {
+    e.preventDefault();
+    if (e.button !== 0 || e.isPrimary === false) return false; // right-click (real or synthesized), pen barrel, second finger
+    if (e.timeStamp - lastPress < DUP_MS) return false;
+    lastPress = e.timeStamp;
+    return true;
+  }
   const act = () => (phase === 'idle' ? serve() : stage === 'receive' ? tap() : tap(1));
-  $('go').addEventListener('pointerdown', (e) => { e.preventDefault(); if (act()) tapPulse($('go')); });
-  document.querySelectorAll('.lane').forEach((b) => b.addEventListener('pointerdown', (e) => { e.preventDefault(); if (tap(Number(b.dataset.lane))) tapPulse(b); }));
+  $('go').addEventListener('pointerdown', (e) => { if (!gameInput(e)) return; if (act()) tapPulse($('go')); });
+  document.querySelectorAll('.lane').forEach((b) => b.addEventListener('pointerdown', (e) => { if (!gameInput(e)) return; if (tap(Number(b.dataset.lane))) tapPulse(b); }));
   // Court taps: anywhere on the court receives; while aiming a serve or spike, the lane under the finger is the aim.
   function toLogical(clientX, clientY) {
     const r = cv.getBoundingClientRect(), dpr = cv.width / Math.max(1, r.width);
@@ -1252,7 +1269,7 @@
     return x < laneEdge(yy, 1) ? 0 : x < laneEdge(yy, 2) ? 1 : 2;
   }
   cv.addEventListener('pointerdown', (e) => {
-    e.preventDefault();
+    if (!gameInput(e)) return;
     if (phase === 'idle' && !$('sheet').classList.contains('show')) { if (serve()) tapPulse($('go')); return; }
     if (phase !== 'ring') return;
     if (stage === 'receive') { if (tap()) tapPulse($('go')); return; }

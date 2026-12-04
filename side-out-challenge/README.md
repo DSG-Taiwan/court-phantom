@@ -7,6 +7,7 @@ Open `side-out-challenge/index.html` in a browser (works from `file://`), or run
 node --test tests/game.test.js        # game logic, no install
 node tests/verify-browser.mjs         # Chromium, 390x844 touch viewport, screenshots in tests/shots/
 node tests/verify-wide.mjs            # Chromium, 1920x1080 with touch emulation (board layout, Assist, court taps)
+node tests/verify-input.mjs           # Chromium, 1920x1080 touch: no context menu in court/dock, right-click ignored, one action per tap
 ```
 The browser check reuses the Playwright already installed in `../hud/node_modules` (read only) and serves the game from a local port. Nothing is published.
 ## Timing: Assist and Standard
@@ -19,9 +20,11 @@ The start card has a TIMING toggle. Assist is the default on wide screens (lands
 ## Wide screens and court taps
 On wide screens the court fills the left side and the controls sit bottom-right at board size. Taps on the court act as controls too: a tap starts the rally, tap anywhere to receive, and when you serve or spike the lane under your finger is your aim. SUBS still opens the bench.
 
+Inside the court and the dock the browser context menu is suppressed (long-press, right-click, menu key), and only a primary touch, pen or left-button press counts as a game input. A right-click or synthesized right-click does nothing, and so does a second finger. If one physical tap arrives as two presses less than 50 ms apart, it counts once. Controls use `touch-action: manipulation` so double-tap zoom never fires. The rest of the page keeps normal browser behaviour. The source is still public: View Source works from anywhere outside the game area.
+
 ## How a rally works
 Each side fields a **receiver**, a **setter** and a **hitter** (letter badges on the court). Your bench has two more kids.
-1. **Receive.** (When they own service; the idle button says RECEIVE.) The opponent's receiver serves. A ring closes on your receiver; tap on gold or green (windows unchanged: perfect �90 ms, good �190 ms, scaled by matchup and role stat). A miss drops the ball and scores for them.
+1. **Receive.** (When they own service; the idle button says RECEIVE.) The opponent's receiver serves. A ring closes on your receiver; tap on gold or green (windows unchanged: perfect ±90 ms, good ±190 ms, scaled by matchup and role stat). A miss drops the ball and scores for them.
 2. **Pass and set.** The ball visibly passes to your setter, who sets it in an arc to your hitter. A perfect pass also sweetens the set and shows where their digger will stand. A good pass shows only the block.
 3. **Aim the spike.** Three lane buttons (Left, Middle, Right) are the tap input. Red lane = their block. Tap the lane on gold or green.
 4. **Outcome on the court.** Open lane: floor. Block lane: good timing is stuffed back at you; perfect timing may wipe the block out or tip it back. Digger lane: perfect smashes through; good may be dug. Early taps hit the net, late taps go long.
